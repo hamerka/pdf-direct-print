@@ -1,0 +1,9 @@
+.pdf-direct-print-button { flex: 0 0 auto; align-self: center; }
+.pdf-direct-print-modal .pdf-direct-print-info { color: var(--text-muted); overflow-wrap: anywhere; margin-bottom: 12px; }
+.pdf-direct-print-modal .pdf-direct-print-error { color: var(--text-error); min-height: 1.4em; margin: 8px 0; }
+.pdf-direct-print-modal .pdf-direct-print-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.pdf-direct-print-modal input[type=text] { width: 145px; }
+
+.pdf-direct-print-modal .pdf-direct-print-printer { max-width: min(240px, 40vw); text-overflow: ellipsis; }
+.pdf-direct-print-modal .pdf-direct-print-printer-status { color: var(--text-muted); font-size: var(--font-ui-small); margin-bottom: 8px; }
+.pdf-direct-print-modal input[type=number] { width: 85px; }

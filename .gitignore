@@ -1,0 +1,10 @@
+data.json
+node_modules/
+*.log
+*.zip
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.obsidian/
+.vscode/
