@@ -4,6 +4,8 @@ Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF b
 
 **Wersja:** 0.3.2 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
 
+**Status:** działanie wtyczki w desktopowym Obsidianie na Windowsie zostało potwierdzone w praktyce.
+
 ## Funkcje
 
 - Przycisk drukowania w widoku PDF, polecenie `Drukuj otwarty PDF` oraz opcja w menu kontekstowym pliku.
@@ -72,26 +74,11 @@ npm test
 
 Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji. API Obsidiana, PDF.js i Canvas są symulowane; testy nie zastępują fizycznego wydruku.
 
-## Git – prywatne repozytorium
+## Ograniczenia i kompatybilność
 
-Utwórz puste prywatne repozytorium w wybranej usłudze Git, a w rozpakowanym katalogu projektu uruchom:
-
-```bash
-git init
-git add .
-git commit -m "PDF Direct Print 0.3.2 - 600 DPI"
-git branch -M main
-git remote add origin <URL-prywatnego-repozytorium>
-git push -u origin main
-```
-
-Wstaw własny URL zamiast placeholdera. Gdy repozytorium już istnieje lokalnie, skopiuj pliki do niego i wykonaj zwykły commit, bez ponownego `git init`.
-
-## Ograniczenia i status
-
-- Wersja 0.3.1 została potwierdzona przez użytkownika jako działająca. Wersja 0.3.2 przeszła kontrolę składni i testy jednostkowe; wymaga jeszcze testu w Obsidianie na Windowsie i rzeczywistego wydruku 600 DPI.
+- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersja 0.3.2 przeszła kontrolę składni i testy jednostkowe. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
 - PDF zabezpieczone hasłem nie są obsługiwane.
 - Druk jest rastrowy, a nie wektorowy. Sterownik może zmieniać skalę i marginesy.
 - Automatyczny dupleks wymaga obsługi przez drukarkę i sterownik. Ręczny dupleks nie jest automatyzowany przez wtyczkę.
 - Lista drukarek oznacza zarejestrowane kolejki, a nie potwierdzony stan online. Sukces wysłania zadania nie oznacza potwierdzenia fizycznego wydruku.
-- Zależność od desktopowych API Electron i wewnętrznych elementów widoku PDF Obsidiana może wymagać aktualizacji po zmianach aplikacji. Minimalna wersja w manifeście jest odziedziczona z poprzedniej wersji; zgodność ze wszystkimi nowszymi wydaniami nie jest potwierdzona.
+- Zależność od desktopowych API Electron i wewnętrznych elementów widoku PDF Obsidiana może wymagać aktualizacji po zmianach aplikacji. Zgodność ze wszystkimi wersjami Obsidiana nie została zweryfikowana.
