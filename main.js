@@ -44,7 +44,7 @@ function placement(page, size, cell, mode = 'fit', percent = 100) {
     const w = size.w * scale, h = size.h * scale;
     return { page, x: cell.x + (cell.w - w) / 2, y: cell.y + (cell.h - h) / 2, w, h, clip: cell, scale };
 }
-async function makePlan(pdf, opts, cache, check = () => { }) {
+async function makePlan(pdf, opts, cache, check = () => { }, yieldWork) {
     const pages = (0, pages_1.chosenPages)(opts, pdf.numPages);
     if (!Object.hasOwn(settings_1.PAPERS, opts.paper))
         throw Error('Nieznany format papieru.');
@@ -61,7 +61,13 @@ async function makePlan(pdf, opts, cache, check = () => { }) {
     const crop = opts.pageMode === 'view' ? opts.visiblePart : null;
     if (opts.pageMode === 'view' && !crop)
         throw Error('Nie można ustalić widocznego fragmentu.');
+    let measured = 0;
     const sizeFor = async (n) => {
+        check();
+        if (yieldWork && ++measured % 16 === 0) {
+            await yieldWork();
+            check();
+        }
         const size = await getSize(pdf, n, cache);
         check();
         if (!crop)
@@ -165,6 +171,8 @@ const modal_1 = require("./modal");
 const printers_1 = require("./printers");
 const layout_1 = require("./layout");
 const render_1 = require("./render");
+const png_1 = require("./png");
+const progress_1 = require("./progress");
 class PDFDirectPrint extends platform_1.Plugin {
     async onload() {
         this.buttons = new Set();
@@ -263,11 +271,15 @@ class PDFDirectPrint extends platform_1.Plugin {
             await (0, pdf_1.destroyPDFTask)(loaded?.task);
             return;
         }
-        const job = { cancelled: false, win: null, task: loaded?.task || null, borrowed: loaded?.borrowed || null, render: null, dir: null, notice: null };
+        const job = { cancelled: false, submitted: false, win: null, task: loaded?.task || null, borrowed: loaded?.borrowed || null, render: null, dir: null, progress: null };
         this.job = job;
         const check = () => { if (job.cancelled || this.stopped)
             throw Error('Anulowano.'); (0, pdf_1.checkBorrowedPDF)(job); };
         try {
+            job.progress = new progress_1.PreparationProgress(this.app, file.name, () => { (0, progress_1.cancelPreparation)(job); });
+            job.progress.open();
+            await (0, png_1.yieldToUI)();
+            check();
             const BrowserWindow = (0, printers_1.getBrowserWindow)();
             this.defaults = { ...this.defaults, paper: opts.paper, orientation: opts.orientation, dpi: opts.dpi, duplex: opts.duplex, edge: opts.edge, margin: opts.margin };
             try {
@@ -275,28 +287,36 @@ class PDFDirectPrint extends platform_1.Plugin {
             }
             catch (_) { }
             check();
-            job.notice = new platform_1.Notice('PDF Direct Print: odczytywanie dokumentu…', 0);
+            job.progress.update('Odczytywanie dokumentu…');
             const pdf = loaded?.pdf || await (0, pdf_1.openPDF)(this.app, file, job);
             check();
             (0, pdf_1.checkPrintQuality)(loaded?.printLimit ?? job.printLimit, opts.dpi);
-            const plan = await (0, layout_1.makePlan)(pdf, opts, new Map(), check);
+            job.progress.update('Obliczanie układu stron…');
+            const plan = await (0, layout_1.makePlan)(pdf, opts, new Map(), check, png_1.yieldToUI);
             check();
             job.dir = await platform_1.fs.mkdtemp(platform_1.path.join(platform_1.os.tmpdir(), 'obsidian-pdf-print-'));
             check();
             for (let i = 0; i < plan.sheets.length; i++) {
                 check();
-                job.notice.setMessage(`PDF Direct Print: przygotowanie strony wydruku ${i + 1}/${plan.sheets.length}…`);
-                const canvas = await (0, render_1.renderSheet)(pdf, plan, i, opts, opts.dpi / 25.4, job, check);
-                try {
-                    await platform_1.fs.writeFile(platform_1.path.join(job.dir, `page-${i + 1}.png`), await (0, render_1.canvasPNG)(canvas));
-                    check();
-                }
-                finally {
-                    canvas.width = 0;
-                    canvas.height = 0;
-                }
+                const message = `Przygotowywanie strony wydruku ${i + 1} z ${plan.sheets.length}…`;
+                job.progress.update(message, (0, progress_1.renderPercent)(i, plan.sheets.length));
+                await (0, png_1.yieldToUI)();
+                check();
+                await (0, png_1.writeSheetPNG)(platform_1.path.join(job.dir, `page-${i + 1}.png`), pdf, plan, i, opts, job, check, fraction => job.progress?.update(message, (0, progress_1.renderPercent)(i, plan.sheets.length, fraction)));
+                check();
             }
-            job.borrowed = null;
+            // No further PDF.js operations are needed; release an owned session before
+            // Chromium begins decoding page images. Never destroy a borrowed session.
+            await (0, pdf_1.releasePDF)(job);
+            if (loaded) {
+                loaded.pdf = null;
+                loaded.task = null;
+                loaded.borrowed = null;
+            }
+            check();
+            job.progress.update('Przygotowywanie dokumentu dla drukarki…', 100);
+            await (0, png_1.yieldToUI)();
+            check();
             const html = platform_1.path.join(job.dir, 'print.html');
             await platform_1.fs.writeFile(html, (0, render_1.makeHTML)(file.name, plan), 'utf8');
             check();
@@ -304,13 +324,14 @@ class PDFDirectPrint extends platform_1.Plugin {
             job.win = win;
             await win.loadFile(html);
             check();
-            await win.webContents.executeJavaScript(`Promise.all(Array.from(document.images,img=>img.decode())).then(()=>document.fonts.ready).then(()=>true)`);
+            await win.webContents.executeJavaScript(`Promise.all(Array.from(document.images,img=>new Promise((resolve,reject)=>{const ready=()=>img.naturalWidth>0?resolve(true):reject(new Error('Nie udało się wczytać obrazu wydruku.'));if(img.complete)ready();else{img.addEventListener('load',ready,{once:true});img.addEventListener('error',()=>reject(new Error('Nie udało się wczytać obrazu wydruku.')),{once:true});}}))).then(()=>true)`);
             check();
-            job.notice.hide();
-            job.notice = null;
             const settings = (0, printers_1.printSettings)(opts, plan);
             await (0, printers_1.verifyPrinter)(win.webContents, settings.deviceName);
             check();
+            job.submitted = true;
+            job.progress.finish();
+            job.progress = null;
             if (!settings.silent) {
                 win.show();
                 win.focus();
@@ -349,8 +370,8 @@ class PDFDirectPrint extends platform_1.Plugin {
             }
         }
         finally {
-            if (job.notice)
-                job.notice.hide();
+            job.progress?.finish();
+            job.progress = null;
             try {
                 if (job.win && !job.win.isDestroyed())
                     job.win.destroy();
@@ -366,23 +387,24 @@ class PDFDirectPrint extends platform_1.Plugin {
                 }
             if (this.job === job)
                 this.job = null;
+            if (job.cancelled && !this.stopped)
+                new platform_1.Notice('Przygotowywanie wydruku anulowane.');
         }
     }
     onunload() { this.stopped = true; if (this.optionsModal)
         this.optionsModal.close(); for (const b of this.buttons || [])
         b.remove(); this.buttons?.clear(); const j = this.job; if (j) {
-        j.cancelled = true;
-        j.notice?.hide();
-        try {
-            j.render?.cancel();
+        if (!j.submitted)
+            (0, progress_1.cancelPreparation)(j);
+        else {
+            j.cancelled = true;
+            try {
+                if (j.win && !j.win.isDestroyed())
+                    j.win.destroy();
+            }
+            catch (_) { }
         }
-        catch (_) { }
-        try {
-            if (j.win && !j.win.isDestroyed())
-                j.win.destroy();
-        }
-        catch (_) { }
-        void (0, pdf_1.releasePDF)(j);
+        j.progress?.finish();
     } }
 }
 module.exports = PDFDirectPrint;
@@ -620,7 +642,7 @@ class PrintOptions extends platform_1.Modal {
             return;
         this.clearPassword();
         this.summary.setText('PDF zabezpieczony hasłem');
-        this.stage.empty();
+        this.clearStage();
         const form = this.stage.createEl('form');
         form.style.cssText = 'width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px';
         form.createEl('strong', { text: 'Wprowadź hasło do PDF' });
@@ -636,7 +658,7 @@ class PrintOptions extends platform_1.Modal {
                 return;
             const password = input.value;
             this.clearPassword();
-            this.stage.empty();
+            this.clearStage();
             this.stage.createDiv({ text: 'Sprawdzanie hasła…', cls: 'pdp-label' });
             this.summary.setText('Odczytywanie dokumentu…');
             try {
@@ -649,6 +671,11 @@ class PrintOptions extends platform_1.Modal {
         };
         input.focus();
     }
+    clearStage() { if (!this.stage)
+        return; for (const canvas of this.stage.querySelectorAll('canvas')) {
+        canvas.width = 0;
+        canvas.height = 0;
+    } this.stage.empty(); }
     clearPassword() { if (this.passwordInput) {
         this.passwordInput.value = '';
         this.passwordInput = null;
@@ -679,7 +706,7 @@ class PrintOptions extends platform_1.Modal {
         }
         catch (e) {
             if (!this.closed) {
-                this.stage.empty();
+                this.clearStage();
                 this.stage.createDiv({ text: 'Nie można otworzyć PDF.' });
                 this.clearPassword();
                 this.error.setText(e.name === 'PasswordException' ? 'Nie udało się odblokować PDF.' : e.message || String(e));
@@ -716,7 +743,7 @@ class PrintOptions extends platform_1.Modal {
                     this.index = Math.min(this.index, plan.sheets.length - 1);
                     canvas = await (0, render_1.renderSheet)(this.pdf, plan, this.index, opts, Math.min(480 / plan.width, 650 / plan.height), this, check);
                     check();
-                    this.stage.empty();
+                    this.clearStage();
                     this.stage.appendChild(canvas);
                     canvas = null;
                     this.plan = plan;
@@ -735,7 +762,7 @@ class PrintOptions extends platform_1.Modal {
                 catch (e) {
                     if (!this.closed && id === this.generation) {
                         this.plan = null;
-                        this.stage.empty();
+                        this.clearStage();
                         this.stage.createDiv({ text: 'Brak podglądu', cls: 'pdp-label' });
                         this.summary.setText('Sprawdź ustawienia');
                         this.counter.setText('');
@@ -761,7 +788,7 @@ class PrintOptions extends platform_1.Modal {
     onClose() { this.closed = true; this.refreshId++; this.generation++; clearTimeout(this.timer); try {
         this.render?.cancel();
     }
-    catch (_) { } this.clearPassword(); void (0, pdf_1.releasePDF)(this); this.pdf = null; this.contentEl.empty(); this.done(); }
+    catch (_) { } this.clearPassword(); void (0, pdf_1.releasePDF)(this); this.pdf = null; this.clearStage(); this.contentEl.empty(); this.done(); }
 }
 exports.PrintOptions = PrintOptions;
 
@@ -1030,6 +1057,163 @@ exports.path = require('path');
 exports.os = require('os');
 
 },
+"./png": function(module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.yieldToUI = exports.STREAM_THRESHOLD = exports.BAND_HEIGHT = void 0;
+exports.pngChunk = pngChunk;
+exports.pngHeader = pngHeader;
+exports.rgbRows = rgbRows;
+exports.sheetRows = sheetRows;
+exports.writeSheetPNG = writeSheetPNG;
+const render_1 = require("./render");
+const platform_1 = require("./platform");
+// The high-resolution path never allocates a full-sheet canvas or PNG buffer.
+// Only one horizontal band is rendered at a time; Node streams compress and
+// write its scanlines with backpressure. The preview keeps its original path.
+exports.BAND_HEIGHT = 1024;
+exports.STREAM_THRESHOLD = 16_000_000;
+const ROW_BATCH = 32;
+const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
+    let c = i;
+    for (let j = 0; j < 8; j++)
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    return c >>> 0;
+});
+const signature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
+function pngChunk(type, data) {
+    const result = new Uint8Array(data.length + 12), view = new DataView(result.buffer);
+    view.setUint32(0, data.length);
+    for (let i = 0; i < 4; i++)
+        result[i + 4] = type.charCodeAt(i);
+    result.set(data, 8);
+    let crc = 0xffffffff;
+    for (let i = 4; i < result.length - 4; i++)
+        crc = crcTable[(crc ^ result[i]) & 255] ^ (crc >>> 8);
+    view.setUint32(result.length - 4, (crc ^ 0xffffffff) >>> 0);
+    return result;
+}
+function pngHeader(w, h, ppm) {
+    const ihdr = new Uint8Array(13), v = new DataView(ihdr.buffer);
+    v.setUint32(0, w);
+    v.setUint32(4, h);
+    ihdr[8] = 8;
+    ihdr[9] = 2; // opaque RGB, non-interlaced
+    const phys = new Uint8Array(9), p = new DataView(phys.buffer);
+    p.setUint32(0, Math.round(ppm * 1000));
+    p.setUint32(4, Math.round(ppm * 1000));
+    phys[8] = 1;
+    return [signature, pngChunk('IHDR', ihdr), pngChunk('pHYs', phys)];
+}
+// PNG Sub filter: each RGB byte minus the preceding pixel's matching channel.
+function rgbRows(rgba, width, rows, grayscale = false) {
+    if (rgba.length !== width * rows * 4)
+        throw Error('Nieprawidłowe dane obrazu.');
+    const stride = 1 + width * 3, out = new Uint8Array(stride * rows);
+    for (let y = 0; y < rows; y++) {
+        const start = y * stride;
+        out[start] = 1;
+        let previousR = 0, previousG = 0, previousB = 0;
+        for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4, j = start + 1 + x * 3;
+            let r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+            if (grayscale)
+                r = g = b = Math.round(.2126 * r + .7152 * g + .0722 * b);
+            out[j] = r - previousR;
+            out[j + 1] = g - previousG;
+            out[j + 2] = b - previousB;
+            previousR = r;
+            previousG = g;
+            previousB = b;
+        }
+    }
+    return out;
+}
+const yieldToUI = () => new Promise(resolve => setTimeout(resolve, 0));
+exports.yieldToUI = yieldToUI;
+async function* sheetRows(pdf, plan, index, opts, owner, check, report) {
+    const ppm = opts.dpi / 25.4, { w, h } = (0, render_1.rasterDimensions)(plan.width, plan.height, ppm);
+    const pages = new Set(), borrowed = !!owner.borrowed;
+    try {
+        for (let y = 0; y < h; y += exports.BAND_HEIGHT) {
+            check();
+            const height = Math.min(exports.BAND_HEIGHT, h - y);
+            const canvas = await (0, render_1.renderSheet)(pdf, plan, index, opts, ppm, owner, check, { y, height, pages });
+            try {
+                const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+                if (!ctx)
+                    throw Error('Brak kontekstu Canvas.');
+                for (let row = 0; row < height; row += ROW_BATCH) {
+                    check();
+                    const count = Math.min(ROW_BATCH, height - row);
+                    yield rgbRows(ctx.getImageData(0, row, w, count).data, w, count, !opts.color);
+                }
+            }
+            finally {
+                canvas.width = 0;
+                canvas.height = 0;
+            }
+            check();
+            report((y + height) / h);
+            await (0, exports.yieldToUI)();
+        }
+    }
+    finally {
+        if (!borrowed)
+            for (const page of pages)
+                try {
+                    page.cleanup();
+                }
+                catch (_) { }
+        pages.clear();
+    }
+}
+async function writeSheetPNG(file, pdf, plan, index, opts, owner, check, report) {
+    const ppm = opts.dpi / 25.4, { w, h } = (0, render_1.rasterDimensions)(plan.width, plan.height, ppm);
+    check();
+    if (w * h <= exports.STREAM_THRESHOLD) {
+        const canvas = await (0, render_1.renderSheet)(pdf, plan, index, opts, ppm, owner, check);
+        try {
+            check();
+            const bytes = await (0, render_1.canvasPNG)(canvas);
+            check();
+            await platform_1.fs.writeFile(file, bytes);
+            check();
+        }
+        finally {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        report(1);
+        return;
+    }
+    const { Readable } = require('stream');
+    const { pipeline } = require('stream/promises');
+    const { createDeflate } = require('zlib');
+    const { createWriteStream } = require('fs');
+    const rows = sheetRows(pdf, plan, index, opts, owner, check, report);
+    try {
+        await pipeline(Readable.from(rows, { objectMode: false, highWaterMark: 64 * 1024 }), createDeflate({ level: 3 }), async function* (source) {
+            for (const part of pngHeader(w, h, ppm)) {
+                check();
+                yield part;
+            }
+            for await (const bytes of source) {
+                check();
+                yield pngChunk('IDAT', bytes);
+            }
+            check();
+            yield pngChunk('IEND', new Uint8Array(0));
+        }, createWriteStream(file, { flags: 'wx' }));
+        check();
+    }
+    finally {
+        // In particular, do not clean up the PDF while a generator is still rendering.
+        await rows.return(undefined);
+    }
+}
+
+},
 "./printers": function(module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1094,6 +1278,80 @@ async function verifyPrinter(contents, name) { if (name && !(await readPrinters(
     throw Error('Wybrana drukarka nie jest już na liście systemowej. Wybierz urządzenie ponownie.'); }
 
 },
+"./progress": function(module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PreparationProgress = void 0;
+exports.cancelPreparation = cancelPreparation;
+exports.renderPercent = renderPercent;
+const platform_1 = require("./platform");
+// Cancellation is allowed up to (not after) handing the job to Electron.
+function cancelPreparation(job) {
+    if (job.cancelled || job.submitted)
+        return false;
+    job.cancelled = true;
+    try {
+        job.cancelPDFLoad?.();
+    }
+    catch (_) { }
+    try {
+        job.render?.cancel();
+    }
+    catch (_) { }
+    try {
+        if (job.win && !job.win.isDestroyed())
+            job.win.destroy();
+    }
+    catch (_) { }
+    return true;
+}
+function renderPercent(completed, total, fraction = 0) {
+    return total > 0 ? Math.max(0, Math.min(100, Math.floor((completed + Math.max(0, Math.min(1, fraction))) * 100 / total))) : 0;
+}
+class PreparationProgress extends platform_1.Modal {
+    filename;
+    cancel;
+    active = true;
+    message;
+    bar;
+    label;
+    constructor(app, filename, cancel) {
+        super(app);
+        this.filename = filename;
+        this.cancel = cancel;
+    }
+    onOpen() {
+        this.titleEl.setText('Przygotowywanie wydruku');
+        const el = this.contentEl;
+        el.classList.add('pdp-job-progress');
+        el.createDiv({ cls: 'pdf-direct-print-info', text: this.filename });
+        this.message = el.createDiv({ text: 'Odczytywanie dokumentu…', attr: { role: 'status', 'aria-live': 'polite' } });
+        this.bar = el.createEl('progress', { attr: { max: '100', 'aria-label': 'Postęp przygotowywania wydruku' } });
+        this.label = el.createDiv({ cls: 'pdp-progress-label', text: 'Proszę czekać…' });
+        const footer = el.createDiv({ cls: 'pdp-progress-footer' });
+        footer.createEl('button', { text: 'Anuluj', attr: { type: 'button' } }).onclick = () => this.close();
+    }
+    update(message, percent) {
+        if (!this.active || !this.bar || !this.message || !this.label)
+            return;
+        this.message.setText(message);
+        if (percent === undefined) {
+            this.bar.removeAttribute('value');
+            this.label.setText('Proszę czekać…');
+        }
+        else {
+            this.bar.value = percent;
+            this.label.setText(`${percent}%`);
+        }
+    }
+    finish() { if (!this.active)
+        return; this.active = false; this.close(); }
+    onClose() { const cancelled = this.active; this.active = false; this.contentEl.empty(); if (cancelled)
+        this.cancel(); }
+}
+exports.PreparationProgress = PreparationProgress;
+
+},
 "./render": function(module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1114,82 +1372,101 @@ function rasterDimensions(width, height, ppm) {
         throw Error('Obraz przekracza limit pamięci. Wybierz niższe DPI.');
     return { w, h };
 }
-async function renderSheet(pdf, plan, index, opts, pixelsPerMM, owner, check = () => { }) {
+async function renderSheet(pdf, plan, index, opts, pixelsPerMM, owner, check = () => { }, band) {
     const sheet = plan.sheets[index], ppm = pixelsPerMM, borrowed = !!owner.borrowed;
     const { w, h } = rasterDimensions(plan.width, plan.height, ppm);
+    const offset = band?.y ?? 0, height = band?.height ?? h;
+    if (!Number.isInteger(offset) || !Number.isInteger(height) || offset < 0 || height < 1 || offset + height > h)
+        throw Error('Nieprawidłowy pas obrazu.');
     const canvas = document.createElement('canvas');
     canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx)
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', band ? { alpha: false, willReadFrequently: true } : { alpha: false });
+    if (!ctx) {
+        canvas.width = 0;
+        canvas.height = 0;
         throw Error('Brak kontekstu Canvas.');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     try {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
         for (const p of sheet.items) {
-            check();
-            const page = await pdf.getPage(p.page);
             check();
             const c = p.clip;
             const l = Math.max(p.x, c.x), t = Math.max(p.y, c.y), r = Math.min(p.x + p.w, c.x + c.w), b = Math.min(p.y + p.h, c.y + c.h);
             if (r <= l || b <= t)
                 continue;
-            const viewport = page.getViewport({ scale: p.scale * layout_1.MM_PER_PT * ppm });
-            const x0 = Math.max(0, Math.floor(l * ppm)), y0 = Math.max(0, Math.floor(t * ppm));
-            const x1 = Math.min(canvas.width, Math.ceil(r * ppm)), y1 = Math.min(canvas.height, Math.ceil(b * ppm));
-            // Integer pixel tile origins prevent gaps and repeated resampling between tiles.
-            // Low resolution retains the original one-canvas rendering path.
-            const tiled = canvas.width * canvas.height > 16000000;
-            const stepX = tiled ? settings_1.TILE_SIZE : Math.max(1, x1 - x0), stepY = tiled ? settings_1.TILE_SIZE : Math.max(1, y1 - y0);
-            ctx.save();
-            try {
-                ctx.beginPath();
-                ctx.rect(c.x * ppm, c.y * ppm, c.w * ppm, c.h * ppm);
-                ctx.clip();
-                if (tiled) {
-                    ctx.beginPath();
-                    ctx.rect(l * ppm, t * ppm, (r - l) * ppm, (b - t) * ppm);
-                    ctx.clip();
+            const x0 = Math.max(0, Math.floor(l * ppm)), y0 = Math.max(offset, Math.floor(t * ppm));
+            const x1 = Math.min(w, Math.ceil(r * ppm)), y1 = Math.min(offset + height, Math.ceil(b * ppm));
+            if (x1 <= x0 || y1 <= y0) {
+                if (band && opts.mode === 'multiple' && opts.border) {
+                    ctx.strokeStyle = '#333';
+                    ctx.lineWidth = Math.max(1, 0.18 * ppm);
+                    ctx.strokeRect(l * ppm, t * ppm - offset, (r - l) * ppm, (b - t) * ppm);
                 }
-                for (let y = y0; y < y1; y += stepY)
-                    for (let x = x0; x < x1; x += stepX) {
-                        check();
-                        const tx = tiled ? x : l * ppm, ty = tiled ? y : t * ppm;
-                        const temp = document.createElement('canvas');
-                        temp.width = tiled ? Math.min(stepX, x1 - x) : Math.max(1, Math.ceil((r - l) * ppm));
-                        temp.height = tiled ? Math.min(stepY, y1 - y) : Math.max(1, Math.ceil((b - t) * ppm));
-                        try {
-                            const tc = temp.getContext('2d', { alpha: false });
-                            if (!tc)
-                                throw Error('Brak kontekstu Canvas.');
-                            owner.render = page.render({ canvasContext: tc, canvas: temp, viewport, transform: [1, 0, 0, 1, p.x * ppm - tx, p.y * ppm - ty], intent: 'print', background: '#ffffff' });
-                            await owner.render.promise;
-                            owner.render = null;
-                            check();
-                            ctx.drawImage(temp, tx, ty);
-                        }
-                        finally {
-                            owner.render = null;
-                            temp.width = 0;
-                            temp.height = 0;
-                        }
+                continue;
+            }
+            const page = await pdf.getPage(p.page);
+            band?.pages.add(page);
+            try {
+                check();
+                const viewport = page.getViewport({ scale: p.scale * layout_1.MM_PER_PT * ppm });
+                // Integer pixel tile origins prevent gaps and repeated resampling between tiles.
+                // Low resolution retains the original one-canvas rendering path.
+                const tiled = !!band || w * h > 16000000;
+                const stepX = tiled ? settings_1.TILE_SIZE : Math.max(1, x1 - x0), stepY = tiled ? settings_1.TILE_SIZE : Math.max(1, y1 - y0);
+                ctx.save();
+                try {
+                    ctx.beginPath();
+                    ctx.rect(c.x * ppm, c.y * ppm - offset, c.w * ppm, c.h * ppm);
+                    ctx.clip();
+                    if (tiled) {
+                        ctx.beginPath();
+                        ctx.rect(l * ppm, t * ppm - offset, (r - l) * ppm, (b - t) * ppm);
+                        ctx.clip();
                     }
+                    for (let y = y0; y < y1; y += stepY)
+                        for (let x = x0; x < x1; x += stepX) {
+                            check();
+                            const tx = tiled ? x : l * ppm, ty = tiled ? y : t * ppm;
+                            const temp = document.createElement('canvas');
+                            temp.width = tiled ? Math.min(stepX, x1 - x) : Math.max(1, Math.ceil((r - l) * ppm));
+                            temp.height = tiled ? Math.min(stepY, y1 - y) : Math.max(1, Math.ceil((b - t) * ppm));
+                            try {
+                                const tc = temp.getContext('2d', { alpha: false });
+                                if (!tc)
+                                    throw Error('Brak kontekstu Canvas.');
+                                owner.render = page.render({ canvasContext: tc, canvas: temp, viewport, transform: [1, 0, 0, 1, p.x * ppm - tx, p.y * ppm - ty], intent: 'print', background: '#ffffff' });
+                                await owner.render.promise;
+                                owner.render = null;
+                                check();
+                                ctx.drawImage(temp, tx, ty - offset);
+                            }
+                            finally {
+                                owner.render = null;
+                                temp.width = 0;
+                                temp.height = 0;
+                            }
+                        }
+                }
+                finally {
+                    ctx.restore();
+                }
+                if (opts.mode === 'multiple' && opts.border) {
+                    ctx.strokeStyle = '#333';
+                    ctx.lineWidth = Math.max(1, 0.18 * ppm);
+                    ctx.strokeRect(l * ppm, t * ppm - offset, (r - l) * ppm, (b - t) * ppm);
+                }
             }
             finally {
-                ctx.restore();
-                if (!borrowed)
+                if (!borrowed && !band)
                     try {
                         page.cleanup();
                     }
                     catch (_) { }
             }
-            if (opts.mode === 'multiple' && opts.border) {
-                ctx.strokeStyle = '#333';
-                ctx.lineWidth = Math.max(1, 0.18 * ppm);
-                ctx.strokeRect(l * ppm, t * ppm, (r - l) * ppm, (b - t) * ppm);
-            }
         }
-        if (!opts.color) {
+        if (!opts.color && !band) {
             for (let y = 0; y < canvas.height; y += 256) {
                 check();
                 const img = ctx.getImageData(0, y, canvas.width, Math.min(256, canvas.height - y)), d = img.data;

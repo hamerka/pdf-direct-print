@@ -128,7 +128,7 @@ export class PrintOptions extends Modal implements PDFSession {
     if(this.closed)return;
     this.clearPassword();
     this.summary.setText('PDF zabezpieczony hasłem');
-    this.stage.empty();
+    this.clearStage();
     const form=this.stage.createEl('form');
     form.style.cssText='width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px';
     form.createEl('strong',{text:'Wprowadź hasło do PDF'});
@@ -141,12 +141,13 @@ export class PrintOptions extends Modal implements PDFSession {
     form.onsubmit=e=>{
       e.preventDefault();if(this.closed||this.passwordInput!==input||!input.value.length)return;
       const password=input.value;
-      this.clearPassword();this.stage.empty();this.stage.createDiv({text:'Sprawdzanie hasła…',cls:'pdp-label'});
+      this.clearPassword();this.clearStage();this.stage.createDiv({text:'Sprawdzanie hasła…',cls:'pdp-label'});
       this.summary.setText('Odczytywanie dokumentu…');
       try{updatePassword(password);}catch(_){this.error.setText('Nie udało się przekazać hasła. Otwórz okno ponownie.');void releasePDF(this);}
     };
     input.focus();
   }
+  clearStage(){if(!this.stage)return;for(const canvas of this.stage.querySelectorAll('canvas')){canvas.width=0;canvas.height=0;}this.stage.empty();}
   clearPassword(){if(this.passwordInput){this.passwordInput.value='';this.passwordInput=null;}}
   async load(){try{this.pdf=await openPDF(this.app,this.file,this,this.sourceView);if(this.closed)return;
     if(this.printLimit===150){
@@ -154,7 +155,7 @@ export class PrintOptions extends Modal implements PDFSession {
       for(const opt of this.dpiDropdown.selectEl.options)opt.disabled=Number(opt.value)>150;
       new Notice('PDF zezwala wyłącznie na drukowanie w niskiej jakości (150 DPI).');
     }
-if(this.options.currentPage!==null&&this.options.currentPage>this.pdf.numPages){this.options.currentPage=null;this.pageMode.selectEl.querySelector<HTMLOptionElement>('option[value=current]')!.disabled=true;this.pageMode.selectEl.querySelector<HTMLOptionElement>('option[value=view]')!.disabled=true;this.options.visiblePart=null;this.options.pageMode='all';this.pageMode.setValue('all');this.syncControls();}this.rangeInput.placeholder=`1-${this.pdf.numPages}`;this.schedule(true);}catch(e){if(!this.closed){this.stage.empty();this.stage.createDiv({text:'Nie można otworzyć PDF.'});this.clearPassword();this.error.setText(e.name==='PasswordException'?'Nie udało się odblokować PDF.':e.message||String(e));}}}
+if(this.options.currentPage!==null&&this.options.currentPage>this.pdf.numPages){this.options.currentPage=null;this.pageMode.selectEl.querySelector<HTMLOptionElement>('option[value=current]')!.disabled=true;this.pageMode.selectEl.querySelector<HTMLOptionElement>('option[value=view]')!.disabled=true;this.options.visiblePart=null;this.options.pageMode='all';this.pageMode.setValue('all');this.syncControls();}this.rangeInput.placeholder=`1-${this.pdf.numPages}`;this.schedule(true);}catch(e){if(!this.closed){this.clearStage();this.stage.createDiv({text:'Nie można otworzyć PDF.'});this.clearPassword();this.error.setText(e.name==='PasswordException'?'Nie udało się odblokować PDF.':e.message||String(e));}}}
   schedule(reset:boolean){if(this.closed)return;if(reset)this.index=0;this.generation++;this.pending=true;this.plan=null;this.updatePrintMode();clearTimeout(this.timer);try{this.render?.cancel();}catch(_){}if(!this.pdf)return;this.timer=setTimeout(()=>void this.drain(),140);}
   move(i:number){if(!this.plan)return;const next=Math.max(0,Math.min(this.plan.sheets.length-1,i));if(next===this.index)return;this.index=next;this.schedule(false);}
   async drain(){
@@ -162,15 +163,15 @@ if(this.options.currentPage!==null&&this.options.currentPage>this.pdf.numPages){
     try{while(this.pending&&!this.closed){this.pending=false;const id=this.generation,opts={...this.options};const check=()=>{if(this.closed||id!==this.generation)throw Error('Podgląd nieaktualny.');checkBorrowedPDF(this);};let canvas:HTMLCanvasElement|null|undefined;
       try{this.error.setText('');checkPrintQuality(this.printLimit,opts.dpi);const plan=await makePlan(this.pdf,opts,this.cache,check);check();this.index=Math.min(this.index,plan.sheets.length-1);
         canvas=await renderSheet(this.pdf,plan,this.index,opts,Math.min(480/plan.width,650/plan.height),this,check);check();
-        this.stage.empty();this.stage.appendChild(canvas);canvas=null;this.plan=plan;
+        this.clearStage();this.stage.appendChild(canvas);canvas=null;this.plan=plan;
         const count=plan.sheets.length,physical=plan.duplex==='simplex'?count:Math.ceil(count/2);
         const item=plan.sheets[this.index].items[0];const scale=opts.mode==='size'&&item?` · skala ${Math.round(item.scale*100)}%`:'';
         this.summary.setText(`${opts.paper} · ${plan.width} × ${plan.height} mm${scale} · ${physical*opts.copies} ark. (${opts.copies} kop.)`);
         this.counter.setText(`Strona wydruku ${this.index+1} z ${count}`);this.detail.setText(plan.sheets[this.index].label);
         this.slider.max=String(count);this.slider.value=String(this.index+1);this.slider.disabled=count<2;this.prev.disabled=this.index===0;this.next.disabled=this.index===count-1;
-      }catch(e){if(!this.closed&&id===this.generation){this.plan=null;this.stage.empty();this.stage.createDiv({text:'Brak podglądu',cls:'pdp-label'});this.summary.setText('Sprawdź ustawienia');this.counter.setText('');this.detail.setText('');this.prev.disabled=this.next.disabled=this.slider.disabled=true;this.error.setText(e.message||String(e));}}finally{if(canvas){canvas.width=0;canvas.height=0;}}
+      }catch(e){if(!this.closed&&id===this.generation){this.plan=null;this.clearStage();this.stage.createDiv({text:'Brak podglądu',cls:'pdp-label'});this.summary.setText('Sprawdź ustawienia');this.counter.setText('');this.detail.setText('');this.prev.disabled=this.next.disabled=this.slider.disabled=true;this.error.setText(e.message||String(e));}}finally{if(canvas){canvas.width=0;canvas.height=0;}}
     }}finally{this.busy=false;if(!this.closed)this.updatePrintMode();}
   }
-  onClose(){this.closed=true;this.refreshId++;this.generation++;clearTimeout(this.timer);try{this.render?.cancel();}catch(_){}this.clearPassword();void releasePDF(this);this.pdf=null;this.contentEl.empty();this.done();}
+  onClose(){this.closed=true;this.refreshId++;this.generation++;clearTimeout(this.timer);try{this.render?.cancel();}catch(_){}this.clearPassword();void releasePDF(this);this.pdf=null;this.clearStage();this.contentEl.empty();this.done();}
 }
 

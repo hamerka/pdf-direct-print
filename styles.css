@@ -7,3 +7,8 @@
 .pdf-direct-print-modal .pdf-direct-print-printer { max-width: min(240px, 40vw); text-overflow: ellipsis; }
 .pdf-direct-print-modal .pdf-direct-print-printer-status { color: var(--text-muted); font-size: var(--font-ui-small); margin-bottom: 8px; }
 .pdf-direct-print-modal input[type=number] { width: 85px; }
+
+.pdp-job-progress { display:flex; flex-direction:column; gap:12px; }
+.pdp-job-progress progress { width:100%; height:18px; accent-color:var(--interactive-accent); }
+.pdp-progress-label { color:var(--text-muted); text-align:right; font-variant-numeric:tabular-nums; }
+.pdp-progress-footer { display:flex; justify-content:flex-end; }

@@ -1,0 +1,97 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const fs=require('node:fs');
+const path=require('node:path');
+const os=require('node:os');
+const {inflateSync}=require('node:zlib');
+const source=fs.readFileSync(path.join(__dirname,'../main.js'),'utf8');
+function setup({pending=false}={}){
+ const canvases=[],transforms=[],notices=[],updates=[],allocations=[];let cleanups=0,cancels=0,destroys=0,prints=0,activeModal,dir,signalRender;
+ const started=new Promise(resolve=>signalRender=resolve);
+ const element=()=>({classList:{add(){}},setText(text){updates.push(text);},createDiv(){return element();},createEl(){return element();},removeAttribute(){},empty(){}});
+ class Modal{constructor(){this.contentEl=element();this.titleEl=element();}open(){activeModal=this;this.onOpen();}close(){this.onClose();}}
+ class BrowserWindow{constructor(){this.webContents={executeJavaScript:async()=>true,print:(settings,cb)=>{prints++;cb(true);},getPrintersAsync:async()=>[{name:'Brother'}]};}async loadFile(file){assert.ok(fs.existsSync(file));}isDestroyed(){return !!this.dead;}destroy(){this.dead=true;this.onclosed?.();}once(event,cb){this.onclosed=cb;}show(){}focus(){}}
+ const fsp={...fs.promises,async mkdtemp(prefix){dir=await fs.promises.mkdtemp(prefix);return dir;}};
+ const context=vm.createContext({module:{exports:{}},setTimeout,clearTimeout,Buffer,console,
+   require:id=>id==='obsidian'?{Plugin:class{},Modal,TFile:class{},Notice:class{constructor(text){notices.push(text);}}}:id==='@electron/remote'?{BrowserWindow}:id==='fs'?{...fs,promises:fsp}:require(id),
+   document:{createElement(){let w=0,h=0;const canvas={get width(){return w;},set width(value){w=value;if(w&&h)allocations.push([w,h]);},get height(){return h;},set height(value){h=value;if(w&&h)allocations.push([w,h]);}};canvases.push(canvas);
+     const ctx={fillRect(){},save(){},restore(){},beginPath(){},rect(){},clip(){},drawImage(){},strokeRect(){},getImageData(x,y,w,h){const data=new Uint8ClampedArray(w*h*4);for(let i=0;i<data.length;i+=4){data[i]=10;data[i+1]=20;data[i+2]=30;data[i+3]=255;}return {data};},putImageData(){}};
+     canvas.getContext=()=>ctx;canvas.toBlob=cb=>cb({arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer});return canvas;
+   }}
+ });
+ vm.runInContext(source+"\nmodule.exports={PDFDirectPrint:module.exports,...__pdpLoad('./settings'),...__pdpLoad('./layout'),...__pdpLoad('./render'),...__pdpLoad('./png'),...__pdpLoad('./progress')};",context);
+ const api=context.module.exports;
+ const page={getViewport:({scale})=>({width:210/25.4*72*scale,height:297/25.4*72*scale}),render(args){transforms.push({w:args.canvas.width,h:args.canvas.height,transform:Array.from(args.transform)});signalRender();let reject;const promise=pending?new Promise((_,r)=>reject=r):Promise.resolve();return {promise,cancel(){cancels++;reject?.(Error('render cancelled'));}};},cleanup(){cleanups++;}};
+ const pdf={numPages:1,async getPage(){return page;}};
+ const task={async destroy(){destroys++;}};
+ const plugin=new api.PDFDirectPrint();plugin.app={};plugin.defaults={...api.DEFAULTS};plugin.saveData=async()=>{};plugin.stopped=false;
+ return {api,canvases,transforms,notices,updates,allocations,pdf,task,plugin,started,modal:()=>activeModal,dir:()=>dir,counts:()=>({cleanups,cancels,destroys,prints})};
+}
+function parsePNG(bytes){
+ assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');let w,h,ppm,offset=8;const chunks=[];
+ function crc32(data){let crc=0xffffffff;for(const b of data){crc^=b;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return (crc^0xffffffff)>>>0;}
+ while(offset<bytes.length){const len=bytes.readUInt32BE(offset),type=bytes.toString('ascii',offset+4,offset+8),data=bytes.subarray(offset+8,offset+8+len);assert.equal(bytes.readUInt32BE(offset+8+len),crc32(bytes.subarray(offset+4,offset+8+len)));offset+=12+len;
+  if(type==='IHDR'){w=data.readUInt32BE(0);h=data.readUInt32BE(4);assert.equal(data[8],8);assert.equal(data[9],2);}
+  if(type==='pHYs')ppm=data.readUInt32BE(0);
+  if(type==='IDAT')chunks.push(data);
+  if(type==='IEND'){assert.equal(offset,bytes.length);break;}
+ }
+ return {w,h,ppm,raw:inflateSync(Buffer.concat(chunks))};
+}
+test('RGB row encoding resets Sub filter at each row and preserves channel values',()=>{
+ const {api}=setup();const rgba=new Uint8ClampedArray([10,20,30,255,5,40,30,255,200,10,20,255,0,0,0,255]);
+ assert.deepEqual(Array.from(api.rgbRows(rgba,2,2)),[1,10,20,30,251,20,0,1,200,10,20,56,246,236]);
+});
+test('streamed PNG has valid CRC, full A4 dimensions at 600 DPI, correct pixels and bounded band canvases',async()=>{
+ const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,dpi:600,margin:0};const plan=await api.makePlan(pdf,o,new Map());
+ const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'pdp-test-'));const file=path.join(dir,'page.png'),progress=[];
+ try{await api.writeSheetPNG(file,pdf,plan,0,o,{},()=>{},f=>progress.push(f));const p=parsePNG(fs.readFileSync(file));
+  assert.equal(p.w,4961);assert.equal(p.h,7016);assert.equal(p.ppm,23622);const stride=p.w*3+1;
+  assert.equal(p.raw.length,stride*p.h);for(const row of [0,1023,1024,p.h-1]){assert.deepEqual(Array.from(p.raw.subarray(row*stride,row*stride+7)),[1,10,20,30,0,0,0]);}
+  assert.ok(s.allocations.every(([w,h])=>w<=4961&&h<=1024));assert.ok(s.transforms.length>1);assert.ok(s.transforms.every(t=>t.w<=2048&&t.h<=1024));
+  assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));assert.equal(s.counts().cleanups,1);assert.equal(progress.at(-1),1);assert.ok(progress.every((p,i)=>i===0||p>progress[i-1]));
+ }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
+});
+test('cancel while rendering a band aborts PNG, cleans up buffers and cancels active task',async()=>{
+ const s=setup({pending:true}),{api,pdf}=s,o={...api.DEFAULTS,dpi:600};const plan=await api.makePlan(pdf,o,new Map());
+ const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'pdp-test-'));const job={cancelled:false,submitted:false};
+ try{const work=api.writeSheetPNG(path.join(dir,'page.png'),pdf,plan,0,o,job,()=>{if(job.cancelled)throw Error('Anulowano');},()=>{});await s.started;assert.equal(api.cancelPreparation(job),true);await assert.rejects(work,/cancel|Anulowano/);assert.equal(s.counts().cancels,1);assert.equal(s.counts().cleanups,1);assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));}finally{await fs.promises.rm(dir,{recursive:true,force:true});}
+});
+test('borrowed PDF is never cleaned up by the band renderer',async()=>{
+ const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,dpi:600};const plan=await api.makePlan(pdf,o,new Map());
+ // Stop the row generator early; it must still release the current band.
+ const gen=api.sheetRows(pdf,plan,0,o,{borrowed:{}},()=>{},()=>{});await gen.next();await gen.return();assert.equal(s.counts().cleanups,0);assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));
+});
+test('cancel from progress modal prevents Electron print, removes job directory, destroys owned PDF exactly once',async()=>{
+ const s=setup({pending:true});const opts={...s.api.DEFAULTS,dpi:600,deviceName:'Brother'};const loaded={pdf:s.pdf,task:s.task,printLimit:Infinity};
+ const work=s.plugin.print({name:'test.pdf'},opts,loaded);await s.started;s.modal().close();await work;
+ assert.equal(s.counts().prints,0);assert.equal(s.counts().cancels,1);assert.equal(s.counts().destroys,1);assert.equal(s.plugin.job,null);assert.ok(s.dir());assert.equal(fs.existsSync(s.dir()),false);assert.ok(s.notices.some(x=>x.includes('anulowane')));
+});
+test('completed print releases owned PDF, sends once and remembers queue; progress closes without cancelling',async()=>{
+ const s=setup();const opts={...s.api.DEFAULTS,dpi:150,deviceName:'Brother'};const loaded={pdf:s.pdf,task:s.task,printLimit:Infinity};await s.plugin.print({name:'test.pdf'},opts,loaded);
+ assert.equal(s.counts().prints,1);assert.equal(s.counts().destroys,1);assert.equal(s.counts().cancels,0);assert.equal(s.plugin.defaults.deviceName,'Brother');assert.equal(s.plugin.job,null);assert.equal(fs.existsSync(s.dir()),false);assert.ok(s.updates.includes('100%'));assert.equal(loaded.pdf,null);
+});
+test('submitted print cannot be cancelled through preparation control; percentages are bounded',()=>{
+ const {api}=setup();assert.equal(api.cancelPreparation({submitted:true,cancelled:false}),false);assert.equal(api.renderPercent(0,0),0);assert.equal(api.renderPercent(1,4,0.5),37);assert.equal(api.renderPercent(4,4),100);
+});
+test('early stream destination error releases band and does not leave an active render',async()=>{
+ const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,dpi:600};const plan=await api.makePlan(pdf,o,new Map());const owner={};
+ await assert.rejects(api.writeSheetPNG(path.join(os.tmpdir(),'pdp-missing-'+process.pid,'page.png'),pdf,plan,0,o,owner,()=>{},()=>{}),/ENOENT/);assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));assert.ok(!owner.render);
+});
+test('A3 at 600 DPI streams exactly all scanlines with bounded canvas allocation and grayscale',async()=>{
+ const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,paper:'A3',dpi:600,color:false,margin:0,sizing:'fit'};const plan=await api.makePlan(pdf,o,new Map());
+ let rows=0;const progress=[];const w=7016,h=9921,stride=w*3+1;
+ for await(const batch of api.sheetRows(pdf,plan,0,o,{},()=>{},f=>progress.push(f))){
+  assert.equal(batch.length%stride,0);assert.deepEqual(Array.from(batch.subarray(0,7)),[1,19,19,19,0,0,0]);rows+=batch.length/stride;
+ }
+ assert.equal(rows,h);assert.equal(progress.at(-1),1);assert.equal(Math.max(...s.allocations.map(([w,h])=>w*h)),7016*1024);assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));
+});
+test('band placement transforms maintain global image coordinates at strip boundaries',async()=>{
+ const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,dpi:600,margin:0,sizing:'fit'};const plan=await api.makePlan(pdf,o,new Map()),ppm=600/25.4;
+ const p=plan.sheets[0].items[0],pages=new Set();
+ const a=await api.renderSheet(pdf,plan,0,o,ppm,{},()=>{},{y:0,height:1024,pages});a.width=a.height=0;const before=s.transforms.length;
+ const b=await api.renderSheet(pdf,plan,0,o,ppm,{},()=>{},{y:1024,height:1024,pages});b.width=b.height=0;
+ assert.ok(before>0&&s.transforms.length>before);assert.equal(s.transforms[0].transform[5],p.y*ppm);assert.equal(s.transforms[before].transform[5],p.y*ppm-1024);assert.equal(s.transforms[0].transform[4],s.transforms[before].transform[4]);
+});

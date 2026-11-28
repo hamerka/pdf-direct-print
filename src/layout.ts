@@ -26,7 +26,7 @@ export function placement(page:number,size:Size,cell:Rect,mode:Sizing='fit',perc
   const w=size.w*scale,h=size.h*scale;
   return {page, x:cell.x+(cell.w-w)/2,y:cell.y+(cell.h-h)/2,w,h,clip:cell,scale};
 }
-export async function makePlan(pdf:PDFDocument,opts:PrintSettings,cache:Map<number,Size>,check:Check=()=>{}):Promise<PrintPlan> {
+export async function makePlan(pdf:PDFDocument,opts:PrintSettings,cache:Map<number,Size>,check:Check=()=>{},yieldWork?:()=>Promise<void>):Promise<PrintPlan> {
   const pages=chosenPages(opts,pdf.numPages);
   if(!Object.hasOwn(PAPERS,opts.paper)) throw Error('Nieznany format papieru.');
   bounded(opts.margin,0,30,'Margines');
@@ -36,7 +36,8 @@ export async function makePlan(pdf:PDFDocument,opts:PrintSettings,cache:Map<numb
   if(opts.mode==='poster') {bounded(opts.posterScale,10,500,'Skala plakatu');bounded(opts.overlap,0,30,'Zakładka');}
   const crop=opts.pageMode==='view'?opts.visiblePart:null;
   if(opts.pageMode==='view'&&!crop)throw Error('Nie można ustalić widocznego fragmentu.');
-  const sizeFor=async (n:number)=>{const size=await getSize(pdf,n,cache);check();if(!crop)return size;
+  let measured=0;
+  const sizeFor=async (n:number)=>{check();if(yieldWork&&++measured%16===0){await yieldWork();check();}const size=await getSize(pdf,n,cache);check();if(!crop)return size;
     if(Math.abs(crop.ratio/(size.w/size.h)-1)>0.03)throw Error('Bieżący widok ma inną orientację niż PDF. Przywróć oryginalny obrót strony.');
     return {w:size.w*crop.w,h:size.h*crop.h};};
   const first=await sizeFor(pages[0]);check();

@@ -1,10 +1,19 @@
 # Historia zmian
 
+## 0.4.1
+- Strumieniowy zapis rastrów powyżej 16 mln pikseli do jednego PNG na stronę: pasy do 1024 px, kafle do 2048 px szerokości, kompresja RGB przez Node.js zlib, bez pełnego bufora arkusza lub PNG w pamięci.
+- Zachowano pełne wymiary 600 DPI i dotychczasowe układy oraz uprawnienia PDF.
+- Dodano okno postępu z numerem strony wydruku, procentem przygotowania i anulowaniem przed przekazaniem zadania systemowi.
+- Zwalnianie tymczasowych buforów i plików po zakończeniu, błędzie lub anulowaniu; wcześniejsze zwolnienie własnej sesji PDF.js, bez niszczenia sesji Obsidiana.
+- Zwalnianie zastępowanych podglądów i usunięcie wymuszania równoczesnego dekodowania wszystkich obrazów.
+- 35 testów zaliczonych (25 poprzednich i 10 nowych); kompilacja strict i kontrola składni poprawne. Nowy mechanizm wymaga sprawdzenia w rzeczywistym Obsidianie oraz pomiaru zużycia RAM.
+- Bez dodatkowych zależności npm w czasie działania. Druk wektorowy i powiększenie podglądu pozostają na późniejsze wersje.
+
 ## 0.4.0
 - Migracja dotychczasowej wtyczki na TypeScript w trybie `strict`, podział na moduły oraz wspólne kontrakty danych.
 - Kompilacja do pojedynczego `main.js`; bez dodatkowych zależności w czasie działania w Obsidianie.
 - Zachowano ustawienia, identyfikator wtyczki, dotychczasowy wygląd i mechanizm wydruku rastrowego, w tym 600 DPI oraz obsługę odblokowanych sesji PDF.
-- 23 dotychczasowe testy oraz 2 nowe testy pakietu przeszły pomyślnie. Wersja po migracji wymaga sprawdzenia w Obsidianie.
+- 23 dotychczasowe testy oraz 2 nowe testy pakietu przeszły pomyślnie. Działanie wersji po migracji w Obsidianie zostało potwierdzone przez użytkownika.
 - Bez zmian funkcjonalnych planowanych dla kolejnych wersji (np. druk wektorowy).
 
 ## 0.3.4

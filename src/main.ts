@@ -5,7 +5,9 @@ import {currentPageOf,visiblePartOf,destroyPDFTask,checkBorrowedPDF,openPDF,rele
 import {PrintOptions} from './modal';
 import {getBrowserWindow,printSettings,verifyPrinter} from './printers';
 import {makePlan} from './layout';
-import {renderSheet,canvasPNG,makeHTML} from './render';
+import {makeHTML} from './render';
+import {writeSheetPNG,yieldToUI} from './png';
+import {PreparationProgress,cancelPreparation,renderPercent} from './progress';
 import type {PrintJob,PrintSettings,PDFFile,PDFView,LoadedPDF} from './types';
 interface PrintButton extends HTMLButtonElement {_pdfPrintView?:PDFView;}
 class PDFDirectPrint extends Plugin {
@@ -68,28 +70,36 @@ class PDFDirectPrint extends Plugin {
   }
   async print(file:PDFFile,opts:PrintSettings,loaded?:LoadedPDF){
     if(this.job||this.stopped){await destroyPDFTask(loaded?.task);return;}
-    const job:PrintJob={cancelled:false,win:null,task:loaded?.task||null,borrowed:loaded?.borrowed||null,render:null,dir:null,notice:null};this.job=job;
+    const job:PrintJob={cancelled:false,submitted:false,win:null,task:loaded?.task||null,borrowed:loaded?.borrowed||null,render:null,dir:null,progress:null};this.job=job;
     const check=()=>{if(job.cancelled||this.stopped)throw Error('Anulowano.');checkBorrowedPDF(job);};
     try{
+      job.progress=new PreparationProgress(this.app,file.name,()=>{cancelPreparation(job);});job.progress.open();
+      await yieldToUI();check();
       const BrowserWindow=getBrowserWindow();
       this.defaults={...this.defaults,paper:opts.paper,orientation:opts.orientation,dpi:opts.dpi,duplex:opts.duplex,edge:opts.edge,margin:opts.margin};
       try{await this.saveData(this.defaults);}catch(_){}check();
-      job.notice=new Notice('PDF Direct Print: odczytywanie dokumentu…',0);
+      job.progress.update('Odczytywanie dokumentu…');
       const pdf=loaded?.pdf||await openPDF(this.app,file,job);check();
       checkPrintQuality(loaded?.printLimit??job.printLimit,opts.dpi);
-      const plan=await makePlan(pdf,opts,new Map(),check);check();
+      job.progress.update('Obliczanie układu stron…');
+      const plan=await makePlan(pdf,opts,new Map(),check,yieldToUI);check();
       job.dir=await fs.mkdtemp(path.join(os.tmpdir(),'obsidian-pdf-print-'));check();
       for(let i=0;i<plan.sheets.length;i++){
-        check();job.notice.setMessage(`PDF Direct Print: przygotowanie strony wydruku ${i+1}/${plan.sheets.length}…`);
-        const canvas=await renderSheet(pdf,plan,i,opts,opts.dpi/25.4,job,check);
-        try{await fs.writeFile(path.join(job.dir,`page-${i+1}.png`),await canvasPNG(canvas));check();}finally{canvas.width=0;canvas.height=0;}
+        check();const message=`Przygotowywanie strony wydruku ${i+1} z ${plan.sheets.length}…`;
+        job.progress.update(message,renderPercent(i,plan.sheets.length));await yieldToUI();check();
+        await writeSheetPNG(path.join(job.dir,`page-${i+1}.png`),pdf,plan,i,opts,job,check,
+          fraction=>job.progress?.update(message,renderPercent(i,plan.sheets.length,fraction)));
+        check();
       }
-      job.borrowed=null;
+      // No further PDF.js operations are needed; release an owned session before
+      // Chromium begins decoding page images. Never destroy a borrowed session.
+      await releasePDF(job);if(loaded){loaded.pdf=null;loaded.task=null;loaded.borrowed=null;}check();
+      job.progress.update('Przygotowywanie dokumentu dla drukarki…',100);await yieldToUI();check();
       const html=path.join(job.dir,'print.html');await fs.writeFile(html,makeHTML(file.name,plan),'utf8');check();
       const win=new BrowserWindow({width:900,height:750,show:false,autoHideMenuBar:true,title:'PDF Direct Print',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});job.win=win;
-      await win.loadFile(html);check();await win.webContents.executeJavaScript(`Promise.all(Array.from(document.images,img=>img.decode())).then(()=>document.fonts.ready).then(()=>true)`);check();
-      job.notice.hide();job.notice=null;
+      await win.loadFile(html);check();await win.webContents.executeJavaScript(`Promise.all(Array.from(document.images,img=>new Promise((resolve,reject)=>{const ready=()=>img.naturalWidth>0?resolve(true):reject(new Error('Nie udało się wczytać obrazu wydruku.'));if(img.complete)ready();else{img.addEventListener('load',ready,{once:true});img.addEventListener('error',()=>reject(new Error('Nie udało się wczytać obrazu wydruku.')),{once:true});}}))).then(()=>true)`);check();
       const settings=printSettings(opts,plan);await verifyPrinter(win.webContents,settings.deviceName);check();
+      job.submitted=true;job.progress.finish();job.progress=null;
       if(!settings.silent){win.show();win.focus();}
       const result=await new Promise<{success:boolean;reason?:string}>((resolve,reject)=>{const closed=()=>resolve({success:false,reason:'cancelled'});win.once('closed',closed);try{win.webContents.print(settings,(success,reason)=>resolve({success,reason}));}catch(e){reject(e);}});check();
       if(result.success){
@@ -101,9 +111,9 @@ class PDFDirectPrint extends Plugin {
       }
       else if(/cancel/i.test(result.reason||''))new Notice('Drukowanie anulowane.');else throw Error(result.reason||'System nie potwierdził wydruku.');
     }catch(e){if(!job.cancelled&&!this.stopped){new Notice('PDF Direct Print: '+(e.name==='PasswordException'?'Nie udało się odblokować PDF.':e.message||String(e)),10000);console.error('PDF Direct Print:',e);}}
-    finally{if(job.notice)job.notice.hide();try{if(job.win&&!job.win.isDestroyed())job.win.destroy();}catch(_){}await releasePDF(job);if(job.dir)try{await fs.rm(job.dir,{recursive:true,force:true,maxRetries:4,retryDelay:150});}catch(e){console.warn('PDF Direct Print: nie udało się usunąć plików tymczasowych',e);}if(this.job===job)this.job=null;}
+    finally{job.progress?.finish();job.progress=null;try{if(job.win&&!job.win.isDestroyed())job.win.destroy();}catch(_){}await releasePDF(job);if(job.dir)try{await fs.rm(job.dir,{recursive:true,force:true,maxRetries:4,retryDelay:150});}catch(e){console.warn('PDF Direct Print: nie udało się usunąć plików tymczasowych',e);}if(this.job===job)this.job=null;if(job.cancelled&&!this.stopped)new Notice('Przygotowywanie wydruku anulowane.');}
   }
-  onunload(){this.stopped=true;if(this.optionsModal)this.optionsModal.close();for(const b of this.buttons||[])b.remove();this.buttons?.clear();const j=this.job;if(j){j.cancelled=true;j.notice?.hide();try{j.render?.cancel();}catch(_){}try{if(j.win&&!j.win.isDestroyed())j.win.destroy();}catch(_){}void releasePDF(j);}}
+  onunload(){this.stopped=true;if(this.optionsModal)this.optionsModal.close();for(const b of this.buttons||[])b.remove();this.buttons?.clear();const j=this.job;if(j){if(!j.submitted)cancelPreparation(j);else{j.cancelled=true;try{if(j.win&&!j.win.isDestroyed())j.win.destroy();}catch(_){}}j.progress?.finish();}}
 }
 
 export = PDFDirectPrint;

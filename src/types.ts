@@ -39,5 +39,5 @@ export interface BorrowedPDF { view:PDFView; file:PDFFile; pdf:PDFDocument; mtim
 export interface PDFSession { pdf?:PDFDocument|null; task?:PDFTask|null; borrowed?:BorrowedPDF|null; printLimit?:number; cancelled?:boolean; closed?:boolean; render?:RenderTask|null; cancelPDFLoad?:((error?:unknown)=>void)|null; requestPassword?(update:(password:string)=>void,incorrect:boolean):void; }
 export interface LoadedPDF extends PDFSession { pdf:PDFDocument|null|undefined; }
 export type Check = ()=>void;
-export interface PrintJob extends PDFSession { cancelled:boolean; win: import('./platform').PrintWindow|null; dir:string|null; notice:import('./platform').NoticeInstance|null; }
+export interface PrintJob extends PDFSession { cancelled:boolean; submitted:boolean; win: import('./platform').PrintWindow|null; dir:string|null; progress:import('./progress').PreparationProgress|null; }
 
