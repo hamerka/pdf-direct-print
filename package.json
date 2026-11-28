@@ -1,6 +1,6 @@
 {
   "name": "pdf-direct-print",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "Obsidian PDF printing plugin",
   "main": "main.js",

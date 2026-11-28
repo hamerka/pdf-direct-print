@@ -1,5 +1,11 @@
 # Historia zmian
 
+## 0.3.3
+- Obsługa dokumentów PDF wymagających hasła, ponowna próba po błędnym haśle i anulowanie.
+- Współdzielenie odblokowanego dokumentu przez podgląd i wydruk; bez zapisu hasła.
+- Sprawdzanie uprawnień wydruku i ograniczenie do 150 DPI, jeżeli PDF dopuszcza tylko niską jakość.
+- Testy symulacyjne obsługi haseł i cyklu życia dokumentu.
+
 ## 0.3.2
 - Dodano wybór 600 DPI i obsługę zapisywania oraz przywracania tej wartości.
 - Usunięto ciche obniżanie rozdzielczości rastra dla obsługiwanych formatów papieru.

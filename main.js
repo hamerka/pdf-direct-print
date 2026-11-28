@@ -54,7 +54,7 @@ async function listSystemPrinters() {
   if (typeof remote.getCurrentWindow === 'function') return readPrinters(remote.getCurrentWindow().webContents);
   throw new Error('Nie można odczytać listy drukarek.');
 }
-// Version 0.3.2 – 600 DPI raster output. Layout and preview share the same geometry.
+// Version 0.3.3 – password-protected PDFs; shared document for preview and print.
 const MM_PER_PT=25.4/72;
 const MAX_SIDES=2000;
 const rect=(x,y,w,h)=>({x,y,w,h});
@@ -108,13 +108,53 @@ function visiblePartOf(view,n) {
   if(r.width<=0||r.height<=0||right-l<2||bottom-t<2)return null;
   return {x:(l-r.left)/r.width,y:(t-r.top)/r.height,w:(right-l)/r.width,h:(bottom-t)/r.height,ratio:r.width/r.height};
 }
+// PDF.js permission flags are stable across versions; older builds return an array.
+async function printLimitOf(pdf,flags={}) {
+  if(typeof pdf.getPermissions!=='function') throw Error('PDF.js nie udostępnia informacji o uprawnieniach drukowania.');
+  const permissions=await pdf.getPermissions();
+  if(permissions===null)return Infinity;
+  const allowed=new Set(permissions);
+  if(!allowed.has(flags.PRINT??4))throw Error('Dokument nie zezwala na drukowanie.');
+  return allowed.has(flags.PRINT_HIGH_QUALITY??2048)?Infinity:150;
+}
+function checkPrintQuality(limit,dpi){
+  if(dpi>limit)throw Error(`Dokument zezwala na drukowanie maksymalnie w ${limit} DPI.`);
+}
+async function destroyPDFTask(task){if(task)try{await task.destroy();}catch(_){} }
+function releasePDF(owner){
+  owner.cancelPDFLoad?.();
+  const task=owner.task;owner.task=null;
+  return destroyPDFTask(task);
+}
+function detachPDF(owner){
+  const result={pdf:owner.pdf,task:owner.task,printLimit:owner.printLimit};
+  owner.task=null;owner.pdf=null;
+  return result;
+}
 async function openPDF(app,file,owner) {
   const lib=typeof loadPdfJs==='function'?await loadPdfJs():window.pdfjsLib;
   if(!lib||typeof lib.getDocument!=='function') throw Error('Nie można załadować PDF.js.');
   const bytes=await app.vault.readBinary(file);
   if(owner.cancelled||owner.closed) throw Error('Anulowano.');
-  owner.task=lib.getDocument({data:new Uint8Array(bytes),isEvalSupported:false});
-  return owner.task.promise;
+  const task=lib.getDocument({data:new Uint8Array(bytes),isEvalSupported:false});
+  owner.task=task;
+  const cancelled=new Promise((_,reject)=>{owner.cancelPDFLoad=(error=Error('Anulowano.'))=>reject(error);});
+  task.onPassword=(updatePassword,reason)=>{
+    if(owner.closed||owner.cancelled){owner.cancelPDFLoad?.();return;}
+    try{
+      if(typeof owner.requestPassword!=='function')throw Error('Dokument wymaga hasła.');
+      owner.requestPassword(updatePassword,reason===(lib.PasswordResponses?.INCORRECT_PASSWORD??2));
+    }catch(e){owner.cancelPDFLoad?.(e);}
+  };
+  try{
+    const pdf=await Promise.race([task.promise,cancelled]);
+    if(owner.closed||owner.cancelled)throw Error('Anulowano.');
+    owner.printLimit=await Promise.race([printLimitOf(pdf,lib.PermissionFlag),cancelled]);
+    if(owner.closed||owner.cancelled)throw Error('Anulowano.');
+    return pdf;
+  }catch(e){if(owner.task===task)await releasePDF(owner);throw e;}
+  finally{task.onPassword=null;owner.cancelPDFLoad=null;}
+
 }
 async function getSize(pdf,n,cache) {
   if(!cache.has(n)) {
@@ -329,7 +369,7 @@ class PrintOptions extends Modal {
     number(paper,'Margines (mm)','margin',0,30,0.5);
     this.duplexToggle=toggle(paper,'Drukowanie na obu stronach','duplex','Wymaga obsługi przez drukarkę i sterownik. Przy ręcznym dupleksie użyj okna systemowego i właściwości drukarki.');
     this.edgeDropdown=dropdown(paper,'Odwracanie arkusza','edge',[['longEdge','Długa krawędź'],['shortEdge','Krótka krawędź']]);
-    dropdown(paper,'Jakość wydruku','dpi',SUPPORTED_DPI.map(dpi=>[dpi,`${dpi} DPI`]),'600 DPI: większe zużycie pamięci i dłuższe przygotowanie wydruku.');
+    this.dpiDropdown=dropdown(paper,'Jakość wydruku','dpi',SUPPORTED_DPI.map(dpi=>[dpi,`${dpi} DPI`]),'600 DPI: większe zużycie pamięci i dłuższe przygotowanie wydruku.');
     preview.createEl('h4',{text:'Podgląd wydruku'}).style.margin='0';
     this.summary=preview.createDiv({cls:'pdp-label',text:'Odczytywanie dokumentu…'});
     this.stage=preview.createDiv({cls:'pdp-stage'});this.stage.createDiv({text:'Ładowanie PDF…',cls:'pdp-label'});
@@ -345,7 +385,7 @@ class PrintOptions extends Modal {
       if(this.goButton.disabled||!this.plan)return;
       if(this.mtime!==this.file.stat?.mtime){this.error.setText('Plik został zmieniony. Zamknij okno i otwórz je ponownie.');return;}
       if(o.deviceName&&!this.printers.some(p=>p.name===o.deviceName)){this.error.setText('Wybierz drukarkę z aktualnej listy.');return;}
-      const opts={...o};this.close();this.submit(opts);
+      const opts={...o},loaded=detachPDF(this);this.close();this.submit(opts,loaded);
     };
     this.syncControls();this.updatePrintMode();void this.refreshPrinters();void this.load();
   }
@@ -365,13 +405,43 @@ class PrintOptions extends Modal {
       this.missingPrinter=!!selected&&!this.printers.some(p=>p.name===selected);if(this.missingPrinter){d.addOption(selected,`${selected} — niedostępna`);status+=' Wybierz inne urządzenie lub okno systemowe.';}
       d.setValue(selected);d.setDisabled(false);this.refreshButton.setDisabled(false);this.loading=false;this.printerStatus.setText(status);this.updatePrintMode();}}
   }
-  async load(){try{this.pdf=await openPDF(this.app,this.file,this);if(this.closed)return;if(this.options.currentPage>this.pdf.numPages){this.options.currentPage=null;this.pageMode.selectEl.querySelector('option[value=current]').disabled=true;this.pageMode.selectEl.querySelector('option[value=view]').disabled=true;this.options.visiblePart=null;this.options.pageMode='all';this.pageMode.setValue('all');this.syncControls();}this.rangeInput.placeholder=`1-${this.pdf.numPages}`;this.schedule(true);}catch(e){if(!this.closed){this.stage.empty();this.stage.createDiv({text:'Nie można otworzyć PDF.'});this.error.setText(e.name==='PasswordException'?'PDF zabezpieczony hasłem nie jest obsługiwany.':e.message||String(e));}}}
+  requestPassword(updatePassword,incorrect){
+    if(this.closed)return;
+    this.clearPassword();
+    this.summary.setText('PDF zabezpieczony hasłem');
+    this.stage.empty();
+    const form=this.stage.createEl('form');
+    form.style.cssText='width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px';
+    form.createEl('strong',{text:'Wprowadź hasło do PDF'});
+    form.createDiv({cls:'pdp-label',text:incorrect?'Nieprawidłowe hasło. Spróbuj ponownie.':'Podaj hasło, aby odblokować podgląd i drukowanie.'});
+    const input=form.createEl('input',{attr:{type:'password',autocomplete:'off','aria-label':'Hasło do PDF',placeholder:'Hasło',required:'required'}});
+    this.passwordInput=input;
+    const actions=form.createDiv({cls:'pdp-footer'});
+    actions.createEl('button',{text:'Anuluj',attr:{type:'button'}}).onclick=()=>this.close();
+    actions.createEl('button',{text:'Odblokuj',cls:'mod-cta',attr:{type:'submit'}});
+    form.onsubmit=e=>{
+      e.preventDefault();if(this.closed||this.passwordInput!==input||!input.value.length)return;
+      const password=input.value;
+      this.clearPassword();this.stage.empty();this.stage.createDiv({text:'Sprawdzanie hasła…',cls:'pdp-label'});
+      this.summary.setText('Odczytywanie dokumentu…');
+      try{updatePassword(password);}catch(_){this.error.setText('Nie udało się przekazać hasła. Otwórz okno ponownie.');void releasePDF(this);}
+    };
+    input.focus();
+  }
+  clearPassword(){if(this.passwordInput){this.passwordInput.value='';this.passwordInput=null;}}
+  async load(){try{this.pdf=await openPDF(this.app,this.file,this);if(this.closed)return;
+    if(this.printLimit===150){
+      this.options.dpi=150;this.dpiDropdown.setValue('150');
+      for(const opt of this.dpiDropdown.selectEl.options)opt.disabled=Number(opt.value)>150;
+      new Notice('PDF zezwala wyłącznie na drukowanie w niskiej jakości (150 DPI).');
+    }
+    if(this.options.currentPage>this.pdf.numPages){this.options.currentPage=null;this.pageMode.selectEl.querySelector('option[value=current]').disabled=true;this.pageMode.selectEl.querySelector('option[value=view]').disabled=true;this.options.visiblePart=null;this.options.pageMode='all';this.pageMode.setValue('all');this.syncControls();}this.rangeInput.placeholder=`1-${this.pdf.numPages}`;this.schedule(true);}catch(e){if(!this.closed){this.stage.empty();this.stage.createDiv({text:'Nie można otworzyć PDF.'});this.clearPassword();this.error.setText(e.name==='PasswordException'?'Nie udało się odblokować PDF.':e.message||String(e));}}}
   schedule(reset){if(this.closed)return;if(reset)this.index=0;this.generation++;this.pending=true;this.plan=null;this.updatePrintMode();clearTimeout(this.timer);try{this.render?.cancel();}catch(_){}if(!this.pdf)return;this.timer=setTimeout(()=>void this.drain(),140);}
   move(i){if(!this.plan)return;const next=Math.max(0,Math.min(this.plan.sheets.length-1,i));if(next===this.index)return;this.index=next;this.schedule(false);}
   async drain(){
     if(this.busy||this.closed||!this.pdf)return;this.busy=true;this.updatePrintMode();
     try{while(this.pending&&!this.closed){this.pending=false;const id=this.generation,opts={...this.options};const check=()=>{if(this.closed||id!==this.generation)throw Error('Podgląd nieaktualny.');};let canvas;
-      try{this.error.setText('');const plan=await makePlan(this.pdf,opts,this.cache,check);check();this.index=Math.min(this.index,plan.sheets.length-1);
+      try{this.error.setText('');checkPrintQuality(this.printLimit,opts.dpi);const plan=await makePlan(this.pdf,opts,this.cache,check);check();this.index=Math.min(this.index,plan.sheets.length-1);
         canvas=await renderSheet(this.pdf,plan,this.index,opts,Math.min(480/plan.width,650/plan.height),this,check);check();
         this.stage.empty();this.stage.appendChild(canvas);canvas=null;this.plan=plan;
         const count=plan.sheets.length,physical=plan.duplex==='simplex'?count:Math.ceil(count/2);
@@ -382,7 +452,7 @@ class PrintOptions extends Modal {
       }catch(e){if(!this.closed&&id===this.generation){this.plan=null;this.stage.empty();this.stage.createDiv({text:'Brak podglądu',cls:'pdp-label'});this.summary.setText('Sprawdź ustawienia');this.counter.setText('');this.detail.setText('');this.prev.disabled=this.next.disabled=this.slider.disabled=true;this.error.setText(e.message||String(e));}}finally{if(canvas){canvas.width=0;canvas.height=0;}}
     }}finally{this.busy=false;if(!this.closed)this.updatePrintMode();}
   }
-  onClose(){this.closed=true;this.refreshId++;this.generation++;clearTimeout(this.timer);try{this.render?.cancel();}catch(_){}if(this.task)Promise.resolve(this.task.destroy()).catch(()=>{});this.contentEl.empty();this.done();}
+  onClose(){this.closed=true;this.refreshId++;this.generation++;clearTimeout(this.timer);try{this.render?.cancel();}catch(_){}this.clearPassword();void releasePDF(this);this.pdf=null;this.contentEl.empty();this.done();}
 }
 class PDFDirectPrint extends Plugin {
   async onload() {
@@ -399,9 +469,9 @@ class PDFDirectPrint extends Plugin {
     }} catch (_) {}
     if (this.stopped) return;
     this.addCommand({id:'print-current-pdf',name:'Drukuj otwarty PDF',checkCallback:checking=>{
-      const file=this.app.workspace.getActiveFile(); if (!isPDF(file)) return false;
-      if (!checking) this.openOptions(file); return true;
-    }});
+        const file=this.app.workspace.getActiveFile(); if (!isPDF(file)) return false;
+        if (!checking) this.openOptions(file); return true;
+      }});
     this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{
       if (isPDF(file)) menu.addItem(item=>item.setTitle('Drukuj PDF').setIcon('printer').onClick(()=>this.openOptions(file)));
     }));
@@ -436,19 +506,20 @@ class PDFDirectPrint extends Plugin {
     if (this.stopped) return;
     if (this.job || this.optionsModal) {new Notice('Drukowanie PDF jest już w toku.');return;}
     view=view||this.app.workspace.getLeavesOfType('pdf').find(l=>l.view?.file?.path===file.path&&l===this.app.workspace.activeLeaf)?.view||this.app.workspace.getLeavesOfType('pdf').find(l=>l.view?.file?.path===file.path)?.view;
-    this.optionsModal=new PrintOptions(this.app,file,this.defaults,currentPageOf(view),visiblePartOf(view,currentPageOf(view)),opts=>{void this.print(file,opts);},()=>{this.optionsModal=null;});
+    this.optionsModal=new PrintOptions(this.app,file,this.defaults,currentPageOf(view),visiblePartOf(view,currentPageOf(view)),(opts,loaded)=>{void this.print(file,opts,loaded);},()=>{this.optionsModal=null;});
     this.optionsModal.open();
   }
-  async print(file,opts){
-    if(this.job||this.stopped)return;
-    const job={cancelled:false,win:null,task:null,render:null,dir:null,notice:null};this.job=job;
+  async print(file,opts,loaded){
+    if(this.job||this.stopped){await destroyPDFTask(loaded?.task);return;}
+    const job={cancelled:false,win:null,task:loaded?.task||null,render:null,dir:null,notice:null};this.job=job;
     const check=()=>{if(job.cancelled||this.stopped)throw Error('Anulowano.');};
     try{
       const BrowserWindow=getBrowserWindow();
       this.defaults={...this.defaults,paper:opts.paper,orientation:opts.orientation,dpi:opts.dpi,duplex:opts.duplex,edge:opts.edge,margin:opts.margin};
       try{await this.saveData(this.defaults);}catch(_){}check();
       job.notice=new Notice('PDF Direct Print: odczytywanie dokumentu…',0);
-      const pdf=await openPDF(this.app,file,job);check();
+      const pdf=loaded?.pdf||await openPDF(this.app,file,job);check();
+      checkPrintQuality(loaded?.printLimit??job.printLimit,opts.dpi);
       const plan=await makePlan(pdf,opts,new Map(),check);check();
       job.dir=await fs.mkdtemp(path.join(os.tmpdir(),'obsidian-pdf-print-'));check();
       for(let i=0;i<plan.sheets.length;i++){
@@ -471,9 +542,9 @@ class PDFDirectPrint extends Plugin {
         if(!this.stopped)new Notice(settings.deviceName?`PDF Direct Print: wysłano zadanie do ${settings.deviceName}.`:'PDF Direct Print: wysłano zadanie drukowania.');
       }
       else if(/cancel/i.test(result.reason||''))new Notice('Drukowanie anulowane.');else throw Error(result.reason||'System nie potwierdził wydruku.');
-    }catch(e){if(!job.cancelled&&!this.stopped){new Notice('PDF Direct Print: '+(e.name==='PasswordException'?'PDF zabezpieczony hasłem nie jest obsługiwany.':e.message||String(e)),10000);console.error('PDF Direct Print:',e);}}
-    finally{if(job.notice)job.notice.hide();try{if(job.win&&!job.win.isDestroyed())job.win.destroy();}catch(_){}try{if(job.task)await job.task.destroy();}catch(_){}if(job.dir)try{await fs.rm(job.dir,{recursive:true,force:true,maxRetries:4,retryDelay:150});}catch(e){console.warn('PDF Direct Print: nie udało się usunąć plików tymczasowych',e);}if(this.job===job)this.job=null;}
+    }catch(e){if(!job.cancelled&&!this.stopped){new Notice('PDF Direct Print: '+(e.name==='PasswordException'?'Nie udało się odblokować PDF.':e.message||String(e)),10000);console.error('PDF Direct Print:',e);}}
+    finally{if(job.notice)job.notice.hide();try{if(job.win&&!job.win.isDestroyed())job.win.destroy();}catch(_){}await releasePDF(job);if(job.dir)try{await fs.rm(job.dir,{recursive:true,force:true,maxRetries:4,retryDelay:150});}catch(e){console.warn('PDF Direct Print: nie udało się usunąć plików tymczasowych',e);}if(this.job===job)this.job=null;}
   }
-  onunload(){this.stopped=true;if(this.optionsModal)this.optionsModal.close();for(const b of this.buttons||[])b.remove();this.buttons?.clear();const j=this.job;if(j){j.cancelled=true;j.notice?.hide();try{j.render?.cancel();}catch(_){}try{if(j.win&&!j.win.isDestroyed())j.win.destroy();}catch(_){}try{if(j.task)Promise.resolve(j.task.destroy()).catch(()=>{});}catch(_){}}}
+  onunload(){this.stopped=true;if(this.optionsModal)this.optionsModal.close();for(const b of this.buttons||[])b.remove();this.buttons?.clear();const j=this.job;if(j){j.cancelled=true;j.notice?.hide();try{j.render?.cancel();}catch(_){}try{if(j.win&&!j.win.isDestroyed())j.win.destroy();}catch(_){}void releasePDF(j);}}
 }
 module.exports=PDFDirectPrint;

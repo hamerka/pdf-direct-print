@@ -2,9 +2,9 @@
 
 Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF bez uruchamiania Adobe Acrobat, Edge ani innych zewnętrznych przeglądarek PDF.
 
-**Wersja:** 0.3.2 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
+**Wersja:** 0.3.3 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
 
-**Status:** działanie wtyczki w desktopowym Obsidianie na Windowsie zostało potwierdzone w praktyce.
+**Status:** działanie wersji 0.3.2 w desktopowym Obsidianie na Windowsie zostało potwierdzone przez użytkownika. Nowa obsługa haseł w 0.3.3 wymaga testu w Obsidianie.
 
 ## Funkcje
 
@@ -17,6 +17,14 @@ Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF b
 - Papier A4, A3 i Letter, orientacja, marginesy 0–30 mm, kolor/skala szarości, druk dwustronny z wyborem krawędzi.
 - Rozdzielczość rasteryzacji 150, 200, 300 i 600 DPI. Wybrana jakość oraz format, orientacja, margines i ustawienia dupleksu są zapisywane przed przygotowaniem wydruku.
 - Podgląd układu aktualizowany po zmianie ustawień, z nawigacją i liczbą arkuszy.
+
+## PDF zabezpieczone hasłem
+
+Po wybraniu drukowania dokumentu wymagającego hasła wtyczka wyświetli pole hasła w miejscu podglądu. Po poprawnym wpisaniu hasła podgląd i wydruk korzystają z tej samej sesji PDF.js. Nie trzeba wpisywać hasła ponownie przy wysyłaniu wydruku. Nieprawidłowe hasło można poprawić, a okno można anulować.
+
+Hasło nie jest zapisywane w `data.json`, logach ani w plikach projektu. Oryginalny PDF pozostaje zaszyfrowany i niezmieniony. Jak w poprzedniej wersji, odblokowane obrazy stron są tymczasowo zapisywane lokalnie do wydruku; nie są szyfrowane, a normalne zakończenie zadania usuwa katalog. Awaria aplikacji może pozostawić pliki tymczasowe, a system może zachować dane w kolejce drukowania.
+
+Wtyczka sprawdza uprawnienia drukowania zwracane przez PDF.js. Zakaz drukowania blokuje wydruk, a ograniczenie jakości umożliwia tylko 150 DPI. Nie obsługuje odzyskiwania haseł ani niestandardowych mechanizmów zabezpieczeń niewspieranych przez PDF.js.
 
 ## Instalacja / aktualizacja
 
@@ -72,12 +80,12 @@ npm run check
 npm test
 ```
 
-Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji. API Obsidiana, PDF.js i Canvas są symulowane; testy nie zastępują fizycznego wydruku.
+Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji, obsługę żądań hasła, anulowanie, przekazanie sesji PDF i uprawnienia wydruku. API Obsidiana, PDF.js i Canvas są symulowane; testy nie zastępują fizycznego wydruku.
 
 ## Ograniczenia i kompatybilność
 
-- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersja 0.3.2 przeszła kontrolę składni i testy jednostkowe. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
-- PDF zabezpieczone hasłem nie są obsługiwane.
+- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersje 0.3.2 i 0.3.3 przeszły kontrolę składni i testy jednostkowe. Obsługa haseł w 0.3.3 nie została jeszcze sprawdzona w działającym Obsidianie. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
+- Obsługa PDF zabezpieczonych hasłem zależy od mechanizmów szyfrowania dostępnych w PDF.js; wymagane jest poprawne hasło, jeśli dokument go wymaga.
 - Druk jest rastrowy, a nie wektorowy. Sterownik może zmieniać skalę i marginesy.
 - Automatyczny dupleks wymaga obsługi przez drukarkę i sterownik. Ręczny dupleks nie jest automatyzowany przez wtyczkę.
 - Lista drukarek oznacza zarejestrowane kolejki, a nie potwierdzony stan online. Sukces wysłania zadania nie oznacza potwierdzenia fizycznego wydruku.
