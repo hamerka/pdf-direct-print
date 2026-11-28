@@ -2,9 +2,9 @@
 
 Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF bez uruchamiania Adobe Acrobat, Edge ani innych zewnętrznych przeglądarek PDF.
 
-**Wersja:** 0.3.4 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
+**Wersja:** 0.4.0 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
 
-**Status:** działanie wtyczki w desktopowym Obsidianie na Windowsie zostało potwierdzone. W wersji 0.3.4 użytkownik potwierdził również obsługę PDF zabezpieczonych hasłem oraz drukowanie bez ponownego wpisywania hasła po odblokowaniu dokumentu w Obsidianie.
+**Status:** działanie wersji 0.3.4 w desktopowym Obsidianie na Windowsie zostało potwierdzone, w tym obsługa PDF zabezpieczonych hasłem i drukowanie bez ponownego wpisywania hasła. Wersja 0.4.0 przenosi dotychczasową implementację na TypeScript. Przeszła kompilację i testy symulacyjne; wymaga jeszcze sprawdzenia w działającym Obsidianie.
 
 ## Funkcje
 
@@ -40,11 +40,11 @@ Nie trzeba instalować Node.js ani dodatkowych zależności, aby korzystać z wt
 
 Raster wyjściowy jest generowany w wybranym DPI, bez wcześniejszego cichego ograniczenia do 16 mln pikseli. Wymiary obrazu są zaokrąglone do najbliższego piksela:
 
-|Papier|600 DPI (pionowo)|
-|---|--:|
-|A4|4961 × 7016 px|
-|A3|7016 × 9921 px|
-|Letter|5100 × 6600 px|
+| Papier | 600 DPI (pionowo) |
+|---|---:|
+| A4 | 4961 × 7016 px |
+| A3 | 7016 × 9921 px |
+| Letter | 5100 × 6600 px |
 
 Przy dużych obrazach renderowanie odbywa się w kaflach do 2048 × 2048 px, a konwersja do szarości w pasach. Ogranicza to dodatkowe bufory, ale pełny arkusz A3 nadal zajmuje ok. 266 MiB nieskompresowanych danych RGBA. Wielostronicowe zadania mogą zużywać dużo pamięci i miejsca na dysku. W takim przypadku wybierz 300 DPI lub podziel wydruk na mniejsze zakresy. Podgląd pozostaje niskorozdzielczy.
 
@@ -52,15 +52,27 @@ DPI określa rozdzielczość rasteryzacji wtyczki, a nie gwarantowaną fizyczną
 
 ## Struktura projektu
 
-```
+```text
 pdf-direct-print/
-├── main.js             # Kod wtyczki (JavaScript, bez kompilacji)
-├── manifest.json       # Metadane Obsidiana
-├── styles.css          # Style wspólne; rozbudowane okno ma też style w main.js
-├── package.json        # Polecenia testowe, bez zależności npm
-├── tests/
-│   ├── print.test.js   # Testy układu, renderowania i drukowania
-│   └── password.test.js # Testy haseł, uprawnień i sesji PDF
+├── src/
+│   ├── main.ts         # Integracja i cykl życia wtyczki, zadanie wydruku
+│   ├── modal.ts        # Okno ustawień, podgląd i obsługa hasła
+│   ├── pdf.ts          # Sesje PDF.js, hasła i uprawnienia
+│   ├── pages.ts        # Zakresy i wybór stron
+│   ├── layout.ts       # Plan układu wydruku
+│   ├── render.ts       # Rasteryzacja, PNG i HTML wydruku
+│   ├── printers.ts     # Electron i kolejki drukarek
+│   ├── settings.ts     # Ustawienia domyślne, papier i DPI
+│   ├── types.ts        # Wspólne typy danych
+│   ├── platform.ts     # Kontrakty z API hosta i systemu
+│   └── globals.d.ts    # Deklaracje pomocnicze hosta
+├── scripts/            # Czyszczenie i pakowanie kompilacji
+├── tests/              # Testy wydruku, haseł i pakietu
+├── main.js             # Wygenerowany plik instalacyjny (nie edytować ręcznie)
+├── manifest.json
+├── styles.css
+├── tsconfig.json
+├── package.json
 ├── README.md
 ├── CHANGELOG.md
 └── .gitignore
@@ -72,11 +84,31 @@ Kod korzysta z Obsidian API, PDF.js oraz Electron. Wtyczka najpierw próbuje wyk
 
 Obsidian zapisuje preferencje w `data.json` w katalogu wtyczki. Ten plik jest ignorowany przez Git, aby nie publikować lokalnych nazw drukarek. Systemowe okno drukowania nie zwraca wtyczce wybranego urządzenia; nie aktualizuje więc zapamiętanej drukarki.
 
+## Kompilacja i rozwój
+
+Kod źródłowy znajduje się w `src/`. TypeScript działa w trybie `strict`, a kompilacja generuje CommonJS. Własny niewielki skrypt pakujący łączy moduły w pojedynczy `main.js`. API Obsidiana, Node.js i Electron są nadal dostarczane przez aplikację; kod nie wymaga dodatkowych bibliotek w czasie działania. Deklaracje typów w `platform.ts` i `globals.d.ts` opisują używany zakres API hosta, nie zastępują oficjalnego API i nie gwarantują zgodności jego prywatnych elementów z każdą wersją aplikacji.
+
+Do rozwoju potrzebny jest Node.js 18 lub nowszy i npm. Jednorazowo zainstaluj kompilator TypeScript:
+
+```bash
+npm install
+```
+
+Po zmianach w `src/` wykonaj:
+
+```bash
+npm run build
+npm run check
+npm test
+```
+
+`npm run build` czyści `.build/`, sprawdza typy i generuje `main.js`. `npm run check` sprawdza typy i składnię gotowego pliku. `npm test` najpierw przebudowuje wtyczkę, a następnie testuje skompilowany kod. Foldery `.build/` i `node_modules/` nie są potrzebne do instalacji. Gotowy `main.js` jest dołączony do projektu, więc samo korzystanie z wtyczki nie wymaga Node.js, npm ani kompilacji. Nie edytuj wygenerowanego `main.js` ręcznie; zmiany wprowadza się w `src/`.
+
 ## Testy
 
-Do pracy nad projektem potrzebny jest Node.js 18 lub nowszy (bez instalowania zależności):
+Po zainstalowaniu zależności deweloperskiej:
 
-```
+```bash
 npm run check
 npm test
 ```
@@ -85,7 +117,7 @@ Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks,
 
 ## Ograniczenia i kompatybilność
 
-- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersje 0.3.2–0.3.4 przeszły kontrolę składni i testy jednostkowe. Obsługa haseł i wykorzystanie odblokowanego dokumentu w 0.3.4 zostały potwierdzone przez użytkownika w działającym Obsidianie. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
+- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersje 0.3.2–0.3.4 przeszły kontrolę składni i testy jednostkowe. Wersja 0.4.0 przeszła kompilację TypeScript i 25 testów symulacyjnych (23 dotychczasowe i 2 nowe testy pakietu). Wersja 0.4.0 nie była jeszcze uruchamiana w rzeczywistym Obsidianie. Obsługa haseł i wykorzystanie odblokowanego dokumentu w 0.3.4 zostały potwierdzone przez użytkownika w działającym Obsidianie. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
 - Obsługa PDF zabezpieczonych hasłem zależy od mechanizmów szyfrowania dostępnych w PDF.js; wymagane jest poprawne hasło, jeśli dokument go wymaga.
 - Druk jest rastrowy, a nie wektorowy. Sterownik może zmieniać skalę i marginesy.
 - Automatyczny dupleks wymaga obsługi przez drukarkę i sterownik. Ręczny dupleks nie jest automatyzowany przez wtyczkę.

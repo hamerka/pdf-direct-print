@@ -1,14 +1,19 @@
 {
   "name": "pdf-direct-print",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "private": true,
   "description": "Obsidian PDF printing plugin",
   "main": "main.js",
   "scripts": {
-    "test": "node --test",
-    "check": "node --check main.js"
+    "build": "node scripts/clean.cjs && tsc -p tsconfig.json && node scripts/bundle.cjs",
+    "check": "tsc -p tsconfig.json --noEmit && node --check main.js",
+    "pretest": "npm run build",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
   }
 }
