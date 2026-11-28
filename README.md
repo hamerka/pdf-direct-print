@@ -4,7 +4,7 @@ Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF b
 
 **Wersja:** 0.4.0 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
 
-**Status:** działanie wersji 0.3.4 w desktopowym Obsidianie na Windowsie zostało potwierdzone, w tym obsługa PDF zabezpieczonych hasłem i drukowanie bez ponownego wpisywania hasła. Wersja 0.4.0 przenosi dotychczasową implementację na TypeScript. Przeszła kompilację i testy symulacyjne; wymaga jeszcze sprawdzenia w działającym Obsidianie.
+**Status:** działanie wersji 0.4.0 w desktopowym Obsidianie na Windowsie zostało potwierdzone przez użytkownika. Migracja na TypeScript zakończyła się pomyślnie, a dotychczasowe funkcje drukowania działają poprawnie. Wersja przeszła również kompilację i testy symulacyjne.
 
 ## Funkcje
 
@@ -40,11 +40,11 @@ Nie trzeba instalować Node.js ani dodatkowych zależności, aby korzystać z wt
 
 Raster wyjściowy jest generowany w wybranym DPI, bez wcześniejszego cichego ograniczenia do 16 mln pikseli. Wymiary obrazu są zaokrąglone do najbliższego piksela:
 
-| Papier | 600 DPI (pionowo) |
-|---|---:|
-| A4 | 4961 × 7016 px |
-| A3 | 7016 × 9921 px |
-| Letter | 5100 × 6600 px |
+|Papier|600 DPI (pionowo)|
+|---|--:|
+|A4|4961 × 7016 px|
+|A3|7016 × 9921 px|
+|Letter|5100 × 6600 px|
 
 Przy dużych obrazach renderowanie odbywa się w kaflach do 2048 × 2048 px, a konwersja do szarości w pasach. Ogranicza to dodatkowe bufory, ale pełny arkusz A3 nadal zajmuje ok. 266 MiB nieskompresowanych danych RGBA. Wielostronicowe zadania mogą zużywać dużo pamięci i miejsca na dysku. W takim przypadku wybierz 300 DPI lub podziel wydruk na mniejsze zakresy. Podgląd pozostaje niskorozdzielczy.
 
@@ -52,7 +52,7 @@ DPI określa rozdzielczość rasteryzacji wtyczki, a nie gwarantowaną fizyczną
 
 ## Struktura projektu
 
-```text
+```
 pdf-direct-print/
 ├── src/
 │   ├── main.ts         # Integracja i cykl życia wtyczki, zadanie wydruku
@@ -90,13 +90,13 @@ Kod źródłowy znajduje się w `src/`. TypeScript działa w trybie `strict`, a 
 
 Do rozwoju potrzebny jest Node.js 18 lub nowszy i npm. Jednorazowo zainstaluj kompilator TypeScript:
 
-```bash
+```
 npm install
 ```
 
 Po zmianach w `src/` wykonaj:
 
-```bash
+```
 npm run build
 npm run check
 npm test
@@ -108,7 +108,7 @@ npm test
 
 Po zainstalowaniu zależności deweloperskiej:
 
-```bash
+```
 npm run check
 npm test
 ```
@@ -117,7 +117,7 @@ Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks,
 
 ## Ograniczenia i kompatybilność
 
-- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersje 0.3.2–0.3.4 przeszły kontrolę składni i testy jednostkowe. Wersja 0.4.0 przeszła kompilację TypeScript i 25 testów symulacyjnych (23 dotychczasowe i 2 nowe testy pakietu). Wersja 0.4.0 nie była jeszcze uruchamiana w rzeczywistym Obsidianie. Obsługa haseł i wykorzystanie odblokowanego dokumentu w 0.3.4 zostały potwierdzone przez użytkownika w działającym Obsidianie. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
+- Działanie wersji 0.4.0 po migracji na TypeScript zostało potwierdzone przez użytkownika w rzeczywistym Obsidianie na Windowsie. Wersje 0.3.2–0.3.4 przeszły kontrolę składni i testy jednostkowe. Wersja 0.4.0 przeszła kompilację TypeScript i 25 testów symulacyjnych (23 dotychczasowe i 2 nowe testy pakietu). Porównanie 108 konfiguracji układu wydruku z wersją 0.3.4 dało identyczne wyniki. Obsługa haseł i wykorzystanie odblokowanego dokumentu bez ponownego wpisywania hasła zostały wcześniej potwierdzone w wersji 0.3.4. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
 - Obsługa PDF zabezpieczonych hasłem zależy od mechanizmów szyfrowania dostępnych w PDF.js; wymagane jest poprawne hasło, jeśli dokument go wymaga.
 - Druk jest rastrowy, a nie wektorowy. Sterownik może zmieniać skalę i marginesy.
 - Automatyczny dupleks wymaga obsługi przez drukarkę i sterownik. Ręczny dupleks nie jest automatyzowany przez wtyczkę.
