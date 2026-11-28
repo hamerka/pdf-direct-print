@@ -2,9 +2,9 @@
 
 Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF bez uruchamiania Adobe Acrobat, Edge ani innych zewnętrznych przeglądarek PDF.
 
-**Wersja:** 0.3.3 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
+**Wersja:** 0.3.4 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
 
-**Status:** działanie wersji 0.3.2 w desktopowym Obsidianie na Windowsie zostało potwierdzone przez użytkownika. Nowa obsługa haseł w 0.3.3 wymaga testu w Obsidianie.
+**Status:** działanie wtyczki w desktopowym Obsidianie na Windowsie zostało potwierdzone. W wersji 0.3.4 użytkownik potwierdził również obsługę PDF zabezpieczonych hasłem oraz drukowanie bez ponownego wpisywania hasła po odblokowaniu dokumentu w Obsidianie.
 
 ## Funkcje
 
@@ -20,7 +20,7 @@ Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF b
 
 ## PDF zabezpieczone hasłem
 
-Po wybraniu drukowania dokumentu wymagającego hasła wtyczka wyświetli pole hasła w miejscu podglądu. Po poprawnym wpisaniu hasła podgląd i wydruk korzystają z tej samej sesji PDF.js. Nie trzeba wpisywać hasła ponownie przy wysyłaniu wydruku. Nieprawidłowe hasło można poprawić, a okno można anulować.
+Otwórz zabezpieczony PDF w Obsidianie i wpisz jego hasło. Po odblokowaniu dokumentu kliknij ikonę drukarki. Wtyczka korzysta z już otwartego dokumentu PDF.js, bez ponownego wpisywania hasła, zarówno podczas podglądu, jak i przygotowania wydruku. Nie zamyka sesji należącej do Obsidiana. Jeżeli dokument nie został jeszcze odblokowany lub jego sesja nie jest dostępna przez wewnętrzne API, wtyczka wyświetli własne pole hasła. Nieprawidłowe hasło można poprawić, a okno można anulować. Nie zamykaj ani nie zmieniaj pliku w przeglądarce PDF podczas przygotowywania wydruku.
 
 Hasło nie jest zapisywane w `data.json`, logach ani w plikach projektu. Oryginalny PDF pozostaje zaszyfrowany i niezmieniony. Jak w poprzedniej wersji, odblokowane obrazy stron są tymczasowo zapisywane lokalnie do wydruku; nie są szyfrowane, a normalne zakończenie zadania usuwa katalog. Awaria aplikacji może pozostawić pliki tymczasowe, a system może zachować dane w kolejce drukowania.
 
@@ -40,11 +40,11 @@ Nie trzeba instalować Node.js ani dodatkowych zależności, aby korzystać z wt
 
 Raster wyjściowy jest generowany w wybranym DPI, bez wcześniejszego cichego ograniczenia do 16 mln pikseli. Wymiary obrazu są zaokrąglone do najbliższego piksela:
 
-| Papier | 600 DPI (pionowo) |
-|---|---:|
-| A4 | 4961 × 7016 px |
-| A3 | 7016 × 9921 px |
-| Letter | 5100 × 6600 px |
+|Papier|600 DPI (pionowo)|
+|---|--:|
+|A4|4961 × 7016 px|
+|A3|7016 × 9921 px|
+|Letter|5100 × 6600 px|
 
 Przy dużych obrazach renderowanie odbywa się w kaflach do 2048 × 2048 px, a konwersja do szarości w pasach. Ogranicza to dodatkowe bufory, ale pełny arkusz A3 nadal zajmuje ok. 266 MiB nieskompresowanych danych RGBA. Wielostronicowe zadania mogą zużywać dużo pamięci i miejsca na dysku. W takim przypadku wybierz 300 DPI lub podziel wydruk na mniejsze zakresy. Podgląd pozostaje niskorozdzielczy.
 
@@ -52,14 +52,15 @@ DPI określa rozdzielczość rasteryzacji wtyczki, a nie gwarantowaną fizyczną
 
 ## Struktura projektu
 
-```text
+```
 pdf-direct-print/
 ├── main.js             # Kod wtyczki (JavaScript, bez kompilacji)
 ├── manifest.json       # Metadane Obsidiana
 ├── styles.css          # Style wspólne; rozbudowane okno ma też style w main.js
 ├── package.json        # Polecenia testowe, bez zależności npm
 ├── tests/
-│   └── print.test.js   # Testy jednostkowe z symulowanymi API
+│   ├── print.test.js   # Testy układu, renderowania i drukowania
+│   └── password.test.js # Testy haseł, uprawnień i sesji PDF
 ├── README.md
 ├── CHANGELOG.md
 └── .gitignore
@@ -67,7 +68,7 @@ pdf-direct-print/
 
 ## Architektura i ustawienia
 
-Kod korzysta z Obsidian API, PDF.js oraz Electron. Odczyt PDF odbywa się lokalnie, a układ wydruku jest współdzielony przez podgląd i finalny raster. Wydruk przygotowywany jest jako obrazy PNG w tymczasowym folderze systemowym i przekazywany do ukrytego okna Electron. Folder tymczasowy jest usuwany po zakończeniu zadania w normalnym przebiegu. Oryginalny PDF pozostaje niezmieniony.
+Kod korzysta z Obsidian API, PDF.js oraz Electron. Wtyczka najpierw próbuje wykorzystać bieżącą sesję PDF.js z widoku Obsidiana. Jeśli nie jest dostępna, otwiera własną sesję. Odczyt PDF odbywa się lokalnie, a układ wydruku jest współdzielony przez podgląd i finalny raster. Wydruk przygotowywany jest jako obrazy PNG w tymczasowym folderze systemowym i przekazywany do ukrytego okna Electron. Folder tymczasowy jest usuwany po zakończeniu zadania w normalnym przebiegu. Oryginalny PDF pozostaje niezmieniony.
 
 Obsidian zapisuje preferencje w `data.json` w katalogu wtyczki. Ten plik jest ignorowany przez Git, aby nie publikować lokalnych nazw drukarek. Systemowe okno drukowania nie zwraca wtyczce wybranego urządzenia; nie aktualizuje więc zapamiętanej drukarki.
 
@@ -75,16 +76,16 @@ Obsidian zapisuje preferencje w `data.json` w katalogu wtyczki. Ten plik jest ig
 
 Do pracy nad projektem potrzebny jest Node.js 18 lub nowszy (bez instalowania zależności):
 
-```bash
+```
 npm run check
 npm test
 ```
 
-Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji, obsługę żądań hasła, anulowanie, przekazanie sesji PDF i uprawnienia wydruku. API Obsidiana, PDF.js i Canvas są symulowane; testy nie zastępują fizycznego wydruku.
+Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji, obsługę żądań hasła, anulowanie, przekazanie sesji PDF, ponowne wykorzystanie sesji z Obsidiana bez ponownego hasła, jej własność i uprawnienia wydruku. API Obsidiana, PDF.js i Canvas są symulowane; testy nie zastępują fizycznego wydruku.
 
 ## Ograniczenia i kompatybilność
 
-- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersje 0.3.2 i 0.3.3 przeszły kontrolę składni i testy jednostkowe. Obsługa haseł w 0.3.3 nie została jeszcze sprawdzona w działającym Obsidianie. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
+- Działanie wtyczki w Obsidianie zostało potwierdzone. Wersje 0.3.2–0.3.4 przeszły kontrolę składni i testy jednostkowe. Obsługa haseł i wykorzystanie odblokowanego dokumentu w 0.3.4 zostały potwierdzone przez użytkownika w działającym Obsidianie. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
 - Obsługa PDF zabezpieczonych hasłem zależy od mechanizmów szyfrowania dostępnych w PDF.js; wymagane jest poprawne hasło, jeśli dokument go wymaga.
 - Druk jest rastrowy, a nie wektorowy. Sterownik może zmieniać skalę i marginesy.
 - Automatyczny dupleks wymaga obsługi przez drukarkę i sterownik. Ręczny dupleks nie jest automatyzowany przez wtyczkę.
