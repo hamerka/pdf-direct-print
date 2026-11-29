@@ -2,20 +2,50 @@
 
 Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF bez uruchamiania Adobe Acrobat, Edge ani innych zewnętrznych przeglądarek PDF.
 
-**Wersja:** 0.5.0 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
+**Wersja:** 0.6.1 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
 
-**Status:** działanie wersji 0.4.0 i 0.4.1 w desktopowym Obsidianie na Windowsie zostało potwierdzone przez użytkownika. Wersja 0.4.2 została przetestowana przez użytkownika do okna zapisu PDF; pomiar potwierdził niższe zużycie RAM i krótszy czas niż w 0.4.1. Działanie wersji 0.4.3 w zakresie przygotowania wydruku do okna zapisu zostało potwierdzone w rzeczywistym Obsidianie na Windowsie. W teście 65-stronicowego PDF w 600 DPI uzyskano 40 s przygotowania i 540 MB maksymalnego RAM podczas renderowania. Wersję 0.4.3 przyjęto jako docelowy silnik rastrowy do dalszego rozwoju. Wersja 0.5.0 powiększa podgląd bez zmiany silnika wydruku; przeszła kompilację strict i 49 testów automatycznych, a układ sprawdzono w symulowanym oknie Chromium. Użytkownik potwierdził działanie nowego interfejsu w rzeczywistym Obsidianie na Windowsie i zaakceptował większy podgląd wydruku. Etap 0.5.0 uznano za zakończony. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
+**Status:** wersja 0.6.1 została sprawdzona w Obsidianie na Windows 11 (Obsidian 1.15.1). Potwierdzono podstawowy wydruk przez PDFium i Microsoft Print to PDF w 0.6.0, a w 0.6.1 działanie wymuszenia rastra, powrót do trybu hybrydowego i automatyczne przejście na raster przy niedostępności zależności natywnych. Silnik rastrowy 0.4.3 oraz powiększony podgląd 0.5.0 pozostają zachowane. Nie zweryfikowano osobno rzeczywistej awarii GDI, wszystkich konfiguracji wydruku ani wydruku na fizycznej drukarce.
+
+## Druk hybrydowy (0.6.1)
+
+PDFium + Koffi działa w osobnym procesie Node.js, korzystając z `FPDF_RenderPage` oraz Windows GDI/EMF. Przekazuje oryginalny PDF bez generowania pośrednich PNG. Użytkownik potwierdził instalację zależności oraz podstawowy wydruk PDF przez Microsoft Print to PDF w wersji 0.6.0. Analiza jednostronicowego pliku wynikowego wykazała 126 obiektów ścieżek wektorowych, brak obrazów rastrowych i brak osadzonych czcionek. Tekst został zapisany w postaci konturów, bez możliwości zaznaczenia. PDFium i sterownik mogą rasteryzować niektóre elementy innych dokumentów. Fizyczne drukarki oraz wszystkie konfiguracje wydruku nie zostały oddzielnie zweryfikowane.
+
+- **Hybrydowy (domyślny):** PDFium przy obsługiwanej konfiguracji. Automatyczny fallback do dotychczasowego rastra PDF.js/Electron przy braku obsługi lub wykrytym błędzie przygotowania procesu albo GDI przed zatwierdzeniem zadania (GO). To wybór ścieżki dla całego zadania, nie ponawianie poszczególnych stron po rozpoczęciu wydruku.
+- **Wymuś druk rastrowy:** przełącznik w Ustawienia → Wtyczki społecznościowe → PDF Direct Print (zakładka ustawień wtyczki). Pomija PDFium całkowicie, nawet gdy jest dostępny. Przydatny, gdy sterownik daje błędny wydruk. Usunięto wybór trzech silników z okna wydruku; pozostała krótka informacja o trybie.
+- **Domyślna rozdzielczość rastra:** 300 DPI dla nowych instalacji; dostępne 150, 200, 300 i 600 DPI. Dotyczy również automatycznego fallbacku. Można ją zmienić na pojedynczy wydruk w oknie drukowania; nie zmienia to globalnej wartości, a ograniczenie uprawnień PDF nadal może wymusić 150 DPI. DPI wydruku PDFium zależy od sterownika.
+- Dotychczasowe `data.json` pozostaje zgodne: zachowuje ostatnią drukarkę, papier i zapisane DPI. Stary wybór `engine` jest zastępowany trybem hybrydowym, ponieważ raster był wcześniej domyślny. Nowy przełącznik jest zapisywany jako `forceRaster`.
+
+PDFium nadal wymaga konkretnej drukarki, trybu Rozmiar i niezabezpieczonego PDF bez formularzy. Zakres, kolejność, format A4/A3/Letter, orientacja, skala i marginesy korzystają z tego samego planu. Kolor i dupleks są przekazywane do sterownika; kopie są emitowane kolejno. Dupleks z wieloma kopiami, plakat, broszura, wiele stron na arkuszu, fragment strony i systemowy dialog korzystają z rastra. Sprzętowy obszar drukowalny może obciąć część strony.
+
+**Granica bezpieczeństwa:** proces PDFium nie wywołuje `StartDocW` przed otrzymaniem GO. Po GO błąd może oznaczać częściowo wysłane zadanie, dlatego nie następuje automatyczne ponowienie; należy sprawdzić kolejkę, a w razie potrzeby ręcznie wymusić raster. `FPDF_RenderPage` ma typ zwracany `void`; brak wykrytego błędu nie potwierdza poprawności wizualnej. Wtyczka nie może wiarygodnie wykryć pustych, zniekształconych lub błędnie wydrukowanych stron. Nie jest to automatyczny fallback po dowolnej awarii GDI już w trakcie drukowania.
+
+Anulowanie przed GO nie uruchamia rastra. Po GO anulowanie odbywa się w systemie Windows. Oryginalny PDF jest tymczasowo kopiowany na dysk; normalne zakończenie usuwa katalog, awaria może pozostawić kopię. Podgląd nadal korzysta z PDF.js. Nie ma dodatkowego okna Chromium.
+
+Aktualizacja z PDFium 0.6.0 wymaga tylko podmiany `main.js` i `manifest.json` przy zamkniętym Obsidianie. Zachowaj `native/`, `nativeworker.js`, `styles.css` oraz `data.json`; nie trzeba ponownie instalować zależności. Wersja 0.6.1 przechodzi kompilację strict i 66 testów automatycznych, w tym symulację fallbacku przed GO, blokady ponowienia po GO i migracji ustawień. W rzeczywistym Obsidianie potwierdzono wymuszenie rastra (65 stron: pojawia się etap przygotowania), powrót do PDFium po wyłączeniu przełącznika (okno zapisu pojawia się niemal od razu) oraz fallback po czasowej zmianie nazwy katalogu `native/`. Test niedostępności bibliotek nie jest testem rzeczywistego błędu GDI. Trwałości ustawień po restarcie nie sprawdzono osobno w udokumentowanym przebiegu.
+
+### Jednorazowa instalacja PDFium na Windows
+
+1. Zainstaluj Node.js LTS (x64 lub ARM64, z npm), jeśli jeszcze go nie masz: https://nodejs.org/.
+2. Zamknij Obsidiana. Skopiuj z projektu do folderu `.obsidian/plugins/pdf-direct-print/` pliki `main.js`, `manifest.json`, `styles.css`, `nativeworker.js`, `setup-vector.ps1`, `check-vector.cjs`. Zachowaj `data.json`.
+3. Otwórz PowerShell w folderze wtyczki i wykonaj:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-vector.ps1
+```
+
+Skrypt instaluje Koffi 3.3.8 z npm, pobiera PDFium 157.0.8086 z https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8086, weryfikuje przypisaną do architektury sumę SHA-256, sprawdza ładowanie biblioteki oraz zapisuje ścieżkę do node.exe. Nie potrzebuje administratora; ustawienie polityki wykonania dotyczy wyłącznie uruchomionego procesu. Po instalacji drukowanie nie potrzebuje internetu. Folder `native/` jest lokalny i nie należy go commitować. Użytkownik potwierdził pomyślną instalację w Windows 11 w wersji 0.6.0; wersje zależności są bez zmian.
+4. Uruchom Obsidiana, otwórz niezabezpieczony PDF, wybierz konkretną drukarkę i tryb Rozmiar; pozostaw wyłączone wymuszenie rastra, następnie Drukuj. Nie ma dodatkowego okna Chromium.
 
 ## Funkcje
 
 - Przycisk drukowania w widoku PDF, polecenie `Drukuj otwarty PDF` oraz opcja w menu kontekstowym pliku.
 - Lista systemowych drukarek, odświeżanie, wybór urządzenia oraz 1–99 kopii. Obsługa drukarek zarejestrowanych w systemie, w tym USB, sieciowych, Wi-Fi i wirtualnych.
 - Bezpośrednie wysyłanie do wybranej kolejki albo systemowe okno drukowania.
-- Zapamiętywanie ostatniej drukarki po potwierdzeniu wysłania zadania bezpośredniego przez Electron. Anulowanie nie zmienia zapamiętanej drukarki. Brak automatycznego przekierowania na inną drukarkę.
+- Zapamiętywanie ostatniej drukarki po potwierdzeniu wysłania zadania bezpośredniego przez Electron lub PDFium. Anulowanie nie zmienia zapamiętanej drukarki. Brak automatycznego przekierowania na inną drukarkę.
 - Zakres: wszystkie strony, bieżąca strona, wybrane strony (np. `1-3, 5, 8-10`) i widoczny fragment bieżącej strony; filtrowanie parzystych/nieparzystych, odwrócona kolejność.
 - Tryby układu: Rozmiar (dopasowanie, faktyczny rozmiar, zmniejszanie, skala 10–500%), Plakat (skala i zakładka), Wiele (2, 4, 6, 9 lub 16 stron na arkuszu, kolejność i ramki), Broszura (lewa/prawa oprawa).
 - Papier A4, A3 i Letter, orientacja, marginesy 0–30 mm, kolor/skala szarości, druk dwustronny z wyborem krawędzi.
-- Rozdzielczość rasteryzacji 150, 200, 300 i 600 DPI. Wybrana jakość oraz format, orientacja, margines i ustawienia dupleksu są zapisywane przed przygotowaniem wydruku.
+- Rozdzielczość rasteryzacji 150, 200, 300 i 600 DPI. Domyślne DPI ustawia się w ustawieniach wtyczki; format, orientacja, margines i ustawienia dupleksu są zapisywane przed przygotowaniem wydruku.
 - Duży, automatycznie dopasowywany podgląd układu aktualizowany po zmianie ustawień lub istotnej zmianie rozmiaru okna, z nawigacją i liczbą arkuszy.
 - Strumieniowy zapis wysokorozdzielczych stron PNG, pasek postępu przygotowania wydruku i możliwość anulowania przed wysłaniem zadania do systemu drukowania.
 
@@ -41,7 +71,7 @@ Wtyczka sprawdza uprawnienia drukowania zwracane przez PDF.js. Zakaz drukowania 
 4. Uruchom Obsidiana, włącz wtyczki społecznościowe i aktywuj **PDF Direct Print**.
 5. Otwórz PDF, kliknij ikonę drukarki i wybierz ustawienia. W ustawieniach skrótów klawiszowych możesz przypisać skrót poleceniu `PDF Direct Print: Drukuj otwarty PDF`.
 
-Nie trzeba instalować Node.js ani dodatkowych zależności, aby korzystać z wtyczki.
+Do druku rastrowego wystarczą trzy dotychczasowe pliki. Do PDFium wykonaj dodatkowe kroki z sekcji „Jednorazowa instalacja PDFium na Windows” powyżej.
 
 ## Rozdzielczość 600 DPI
 
@@ -66,6 +96,28 @@ W czasie renderowania może istnieć równocześnie pas i tymczasowy canvas (do 
 
 ## Pomiary wydajności
 
+### PDFium (0.6.0, silnik zachowany w 0.6.1)
+
+Pomiar użytkownika na Windows 11 z Microsoft Print to PDF, dokument 65-stronicowy. Wersja 0.6.1 nie zmienia procesu natywnego; potwierdzono w niej powrót do szybkiego otwierania okna zapisu po wyłączeniu wymuszenia rastra.
+
+| Parametr | Wynik PDFium |
+|---|---:|
+| Czas do okna zapisu | ok. 1 s |
+| Czas działania procesu pomocniczego Node.js | ok. 50 s |
+| Szczytowy RAM Node.js (osobny pomiar ręczny) | ok. 80 MB |
+| RAM Obsidiana przed wydrukiem | 524,6 MiB |
+| RAM Obsidiana podczas wydruku (próbki logu) | ok. 522–524 MiB |
+| RAM Obsidiana po wydruku | ok. 522 MiB |
+| RAM monitorowanych procesów drukowania Windows przed wydrukiem | 39,0 MiB |
+| Szczyt RAM monitorowanych procesów drukowania Windows | 876,1 MiB |
+| RAM monitorowanych procesów drukowania Windows po wydruku | ok. 105 MiB |
+
+W porównaniu z rastrem 0.4.3 (40 s do okna zapisu) okno zapisu pojawia się orientacyjnie 40 razy szybciej, czyli czas oczekiwania na nie spadł o około 97,5%. Nie jest to przyspieszenie całego wydruku: PDFium otwiera okno zapisu przed przetworzeniem wszystkich stron, a czas działania Node.js obejmuje też ewentualne oczekiwanie na użytkownika. Pełnego czasu wydruku rastrowego nie zmierzono.
+
+Zużycie pamięci Obsidiana nie wzrosło zauważalnie podczas tego przebiegu. W chwili zarejestrowanego szczytu procesów drukowania Windows suma ich Working Set i Working Set Obsidiana wynosiła około 1398 MiB, bez procesu Node.js. Skrypt nie zidentyfikował procesu pomocniczego, a końcowy raport zakończył się błędem PowerShell 5.1; wartości Obsidiana i procesów Windows pochodzą z widocznych próbek konsoli. Wynik 80 MB pochodzi z osobnego ręcznego pomiaru Node.js i nie jest dodawany do tego szczytu. Working Set może zawierać pamięć współdzieloną liczoną więcej niż raz. Wcześniejsze pomiary rastra nie obejmowały wszystkich procesów drukowania Windows, dlatego nie pozwalają na bezpośrednie porównanie całkowitego RAM systemu. Nie zweryfikowano też struktury wszystkich 65 stron wynikowego PDF.
+
+### Silnik rastrowy (0.4.0–0.4.3)
+
 Test użytkownika w Obsidianie na Windowsie: ten sam PDF, 65 stron z tekstem i grafikami, 600 DPI. Czas mierzono do pojawienia się okna zapisu pliku. Główne wyniki pochodzą z pojedynczych pomiarów każdej wersji; fizyczny wydruk 600 DPI nie został oddzielnie zweryfikowany.
 
 | Parametr | 0.4.0 | 0.4.1 | 0.4.2 | 0.4.3 |
@@ -82,14 +134,14 @@ Dwa dodatkowe pomiary diagnostyczne 0.4.2 (600 DPI, 65 arkuszy): średnio 60,93 
 
 W 0.4.1 maksymalna pamięć podczas przygotowania spadła o 48,4%, lecz czas wzrósł ponad trzykrotnie. W 0.4.2 ekran technicznego okna Electron nie rysuje wszystkich arkuszy w trybie ekranowym (CSS `@media screen`); arkusze pozostają w dokumencie do drukowania. Wciąż czekamy na wczytanie wszystkich obrazów przed drukiem. Chromium i sterownik mogą dekodować wiele stron przy tworzeniu wydruku, więc usunięcie końcowego skoku RAM nie jest gwarantowane. Nie dzielimy wydruku na osobne zadania, aby zachować kolejność, kopie i dupleks.
 
-W konsoli Obsidiana (`Ctrl+Shift+I`, Console) wpisy `PDF Direct Print 0.5.0` (wcześniej `PDF Direct Print 0.4.3`) pokazują czasy w ms: `layoutMs` (od rozpoczęcia przygotowania, także odczyt i plan), `rasterMs` (renderowanie i zapis rastrów), `pdfRenderMs` (część obejmująca kompozycję PDF), `pixelConversionMs` (suma czasu odczytu i kodowania w ścieżce strumieniowej), `pixelReadbackMs` (odczyt Canvas), `rowEncodingMs` (kodowanie wierszy), `readbackCalls` (liczba odczytów Canvas w ścieżce strumieniowej), `handoffMs` (zwolnienie sesji, HTML i ładowanie obrazów), `totalMs` (do przekazania do Electron). Drugi wpis mierzy czas do odpowiedzi systemu, obejmujący ewentualne oczekiwanie na użytkownika. Czasy częściowe nie są niezależnymi benchmarkami; nie należy ich dodawać do `rasterMs`. W logu nie zapisujemy nazw plików, drukarek ani haseł. Rzeczywisty RAM całej grupy procesów Obsidiana należy mierzyć w Menedżerze zadań.
+W ścieżce rastrowej w konsoli Obsidiana (`Ctrl+Shift+I`, Console) wpisy `PDF Direct Print 0.6.1` (wcześniej `PDF Direct Print 0.4.3`) pokazują czasy w ms: `layoutMs` (od rozpoczęcia przygotowania, także odczyt i plan), `rasterMs` (renderowanie i zapis rastrów), `pdfRenderMs` (część obejmująca kompozycję PDF), `pixelConversionMs` (suma czasu odczytu i kodowania w ścieżce strumieniowej), `pixelReadbackMs` (odczyt Canvas), `rowEncodingMs` (kodowanie wierszy), `readbackCalls` (liczba odczytów Canvas w ścieżce strumieniowej), `handoffMs` (zwolnienie sesji, HTML i ładowanie obrazów), `totalMs` (do przekazania do Electron). Drugi wpis mierzy czas do odpowiedzi systemu, obejmujący ewentualne oczekiwanie na użytkownika. Czasy częściowe nie są niezależnymi benchmarkami; nie należy ich dodawać do `rasterMs`. W logu nie zapisujemy nazw plików, drukarek ani haseł. Rzeczywisty RAM całej grupy procesów Obsidiana należy mierzyć w Menedżerze zadań.
 
 
 DPI określa rozdzielczość rasteryzacji wtyczki, a nie gwarantowaną fizyczną rozdzielczość drukarki. Końcowy wydruk zależy od sterownika, sprzętu, źródłowej jakości PDF i ustawień systemowych.
 
 ## Przygotowanie wydruku i anulowanie
 
-Po naciśnięciu przycisku drukowania pojawia się okno przygotowywania wydruku. W trakcie wczytywania dokumentu i wyznaczania układu pasek jest nieokreślony. W trakcie renderowania pokazuje numer strony wydruku, liczbę wszystkich stron i procent przygotowania rastra (dla dużych stron również postęp poszczególnych pasów). Po renderowaniu następuje przygotowanie dokumentu dla drukarki. To postęp przygotowania, nie fizycznego drukowania.
+Po naciśnięciu przycisku drukowania pojawia się okno przygotowywania wydruku. Dla PDFium kończy się ono przed przekazaniem GO do procesu natywnego; dalsze operacje wykonuje Windows. Poniższy opis postępu rasteryzacji dotyczy ścieżki PDF.js/Electron. W trakcie wczytywania dokumentu i wyznaczania układu pasek jest nieokreślony. W trakcie renderowania pokazuje numer strony wydruku, liczbę wszystkich stron i procent przygotowania rastra (dla dużych stron również postęp poszczególnych pasów). Po renderowaniu następuje przygotowanie dokumentu dla drukarki. To postęp przygotowania, nie fizycznego drukowania.
 
 Przycisk **Anuluj**, zamknięcie okna lub Escape przerywa przygotowanie przed przekazaniem zadania do Electron. Aktywne renderowanie PDF.js jest anulowane, kolejne strony nie są przygotowywane, a bufory i pliki tymczasowe są zwalniane w normalnym przebiegu obsługi anulowania. Operacje odczytu lub zapisu już rozpoczęte mogą wymagać zakończenia, zanim sprzątanie się zakończy. Nie można anulować zadania z tego okna po przekazaniu go systemowi — należy użyć kolejki drukowania Windows lub okna systemowego. Anulowanie nie zmienia ostatniej zapamiętanej drukarki.
 
@@ -110,6 +162,8 @@ pdf-direct-print/
 │   ├── png.ts          # Strumieniowa kompresja PNG w pasach
 │   ├── progress.ts     # Postęp i anulowanie przygotowania
 │   ├── printers.ts     # Electron i kolejki drukarek
+│   ├── vector.ts       # Wybór PDFium i protokół procesu pomocniczego
+│   ├── nativeworker.ts # PDFium, Koffi i Windows GDI/EMF
 │   ├── settings.ts     # Ustawienia domyślne, papier i DPI
 │   ├── types.ts        # Wspólne typy danych
 │   ├── platform.ts     # Kontrakty z API hosta i systemu
@@ -117,6 +171,9 @@ pdf-direct-print/
 ├── scripts/            # Czyszczenie i pakowanie kompilacji
 ├── tests/              # Testy wydruku, haseł i pakietu
 ├── main.js             # Wygenerowany plik instalacyjny (nie edytować ręcznie)
+├── nativeworker.js     # Wygenerowany proces pomocniczy PDFium
+├── setup-vector.ps1    # Jednorazowa instalacja zależności
+├── check-vector.cjs    # Kontrola ładowania PDFium i Koffi
 ├── manifest.json
 ├── styles.css
 ├── tsconfig.json
@@ -128,13 +185,13 @@ pdf-direct-print/
 
 ## Architektura i ustawienia
 
-Kod korzysta z Obsidian API, PDF.js oraz Electron. Wtyczka najpierw próbuje wykorzystać bieżącą sesję PDF.js z widoku Obsidiana. Jeśli nie jest dostępna, otwiera własną sesję. Odczyt PDF odbywa się lokalnie, a układ wydruku jest współdzielony przez podgląd i finalny raster. Wydruk przygotowywany jest jako obrazy PNG w tymczasowym folderze systemowym i przekazywany do ukrytego okna Electron. Folder tymczasowy jest usuwany po zakończeniu zadania w normalnym przebiegu. Oryginalny PDF pozostaje niezmieniony.
+Kod korzysta z Obsidian API, PDF.js oraz Electron. Wtyczka najpierw próbuje wykorzystać bieżącą sesję PDF.js z widoku Obsidiana. Jeśli nie jest dostępna, otwiera własną sesję. Odczyt PDF odbywa się lokalnie, a plan układu jest współdzielony przez podgląd i oba silniki. W ścieżce rastrowej wydruk jest przygotowywany jako obrazy PNG w tymczasowym folderze systemowym i przekazywany do technicznego okna Electron. W ścieżce wektorowej osobny proces Node.js ładuje PDFium i Koffi, otwiera tymczasową kopię oryginalnego PDF i przekazuje wydruk do Windows GDI/EMF. Folder tymczasowy jest usuwany po zakończeniu zadania w normalnym przebiegu. Oryginalny PDF pozostaje niezmieniony.
 
 Obsidian zapisuje preferencje w `data.json` w katalogu wtyczki. Ten plik jest ignorowany przez Git, aby nie publikować lokalnych nazw drukarek. Systemowe okno drukowania nie zwraca wtyczce wybranego urządzenia; nie aktualizuje więc zapamiętanej drukarki.
 
 ## Kompilacja i rozwój
 
-Kod źródłowy znajduje się w `src/`. TypeScript działa w trybie `strict`, a kompilacja generuje CommonJS. Własny niewielki skrypt pakujący łączy moduły w pojedynczy `main.js`. API Obsidiana, Node.js i Electron są nadal dostarczane przez aplikację; kod nie wymaga dodatkowych bibliotek w czasie działania. Deklaracje typów w `platform.ts` i `globals.d.ts` opisują używany zakres API hosta, nie zastępują oficjalnego API i nie gwarantują zgodności jego prywatnych elementów z każdą wersją aplikacji.
+Kod źródłowy znajduje się w `src/`. TypeScript działa w trybie `strict`, a kompilacja generuje CommonJS. Własny niewielki skrypt pakujący łączy moduły w pojedynczy `main.js`. API Obsidiana, Node.js i Electron dla ścieżki rastrowej są dostarczane przez aplikację. Ścieżka PDFium wymaga zewnętrznego Node.js oraz zainstalowanych lokalnie bibliotek PDFium i Koffi. Deklaracje typów w `platform.ts` i `globals.d.ts` opisują używany zakres API hosta, nie zastępują oficjalnego API i nie gwarantują zgodności jego prywatnych elementów z każdą wersją aplikacji.
 
 Do rozwoju potrzebny jest Node.js 18 lub nowszy i npm. Jednorazowo zainstaluj kompilator TypeScript:
 
@@ -150,7 +207,7 @@ npm run check
 npm test
 ```
 
-`npm run build` czyści `.build/`, sprawdza typy i generuje `main.js`. `npm run check` sprawdza typy i składnię gotowego pliku. `npm test` najpierw przebudowuje wtyczkę, a następnie testuje skompilowany kod. Foldery `.build/` i `node_modules/` nie są potrzebne do instalacji. Gotowy `main.js` jest dołączony do projektu, więc samo korzystanie z wtyczki nie wymaga Node.js, npm ani kompilacji. Nie edytuj wygenerowanego `main.js` ręcznie; zmiany wprowadza się w `src/`.
+`npm run build` czyści `.build/`, sprawdza typy i generuje `main.js` i `nativeworker.js`. `npm run check` sprawdza typy i składnię gotowego pliku. `npm test` najpierw przebudowuje wtyczkę, a następnie testuje skompilowany kod. Foldery `.build/` i główny deweloperski `node_modules/` nie są potrzebne do instalacji. Nie należy mylić ich z `native/node_modules/`, które zawiera zależności silnika PDFium. Gotowy `main.js` i `nativeworker.js` są dołączone. Druk rastrowy nie wymaga Node.js, npm ani kompilacji; PDFium wymaga Node.js oraz zależności zainstalowanych przez setup-vector.ps1. Nie edytuj wygenerowanego `main.js` ręcznie; zmiany wprowadza się w `src/`.
 
 ## Testy
 
@@ -161,7 +218,7 @@ npm run check
 npm test
 ```
 
-Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji, obsługę żądań hasła, anulowanie, przekazanie sesji PDF, ponowne wykorzystanie sesji z Obsidiana bez ponownego hasła, jej własność i uprawnienia wydruku. Wersja 0.4.3 przechodzi 43 testy (39 dotychczasowych, z dostosowanymi asercjami dla nowego kodowania PNG, i 4 nowe). Wersja 0.5.0 przechodzi 49 testów (43 dotychczasowe i 6 nowych dotyczących dopasowania podglądu, orientacji, limitu bufora, gęstości ekranu i zmiany rozmiaru okna bez resetowania arkusza). Testy sprawdzają także dokładność skali szarości, jeden odczyt na pas, zwolnienie Canvas przed kodowaniem i anulowanie po odczycie. Nowe testy weryfikują m.in. rzeczywisty strumień PNG (sumy CRC, dekompresję i dane pikseli z symulowanego Canvas), wymiary A4, liczbę wierszy A3 w 600 DPI, ograniczenie wielkości buforów, geometrię pasów, anulowanie, sprzątanie po błędzie i cykl życia sesji. API Obsidiana, PDF.js, Electron i Canvas są symulowane; testy nie zastępują fizycznego wydruku ani pomiaru pamięci rzeczywistej aplikacji.
+Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji, obsługę żądań hasła, anulowanie, przekazanie sesji PDF, ponowne wykorzystanie sesji z Obsidiana bez ponownego hasła, jej własność i uprawnienia wydruku. Wersja 0.4.3 przechodzi 43 testy (39 dotychczasowych, z dostosowanymi asercjami dla nowego kodowania PNG, i 4 nowe). Wersja 0.5.0 przechodzi 49 testów (43 dotychczasowe i 6 nowych dotyczących dopasowania podglądu, orientacji, limitu bufora, gęstości ekranu i zmiany rozmiaru okna bez resetowania arkusza). Testy sprawdzają także dokładność skali szarości, jeden odczyt na pas, zwolnienie Canvas przed kodowaniem i anulowanie po odczycie. Nowe testy weryfikują m.in. rzeczywisty strumień PNG (sumy CRC, dekompresję i dane pikseli z symulowanego Canvas), wymiary A4, liczbę wierszy A3 w 600 DPI, ograniczenie wielkości buforów, geometrię pasów, anulowanie, sprzątanie po błędzie i cykl życia sesji. Wersja 0.6.0 zawiera 58 testów, a 0.6.1 — 66, w tym wybór silnika, migrację ustawień, geometrię PDFium i protokół GO, błędy przed i po GO oraz brak automatycznego ponowienia zadania. API Obsidiana, PDF.js, Electron i Canvas są symulowane; testy nie zastępują fizycznego wydruku ani pomiaru pamięci rzeczywistej aplikacji.
 
 ## Ograniczenia i kompatybilność
 
@@ -169,7 +226,7 @@ Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks,
 - Wersja 0.4.1 przeszła 35 testów, a użytkownik potwierdził działanie i wykonał pomiar wydajności na 65-stronicowym PDF. Wersja 0.4.2 przeszła 39 testów, a jej wydajność do okna zapisu została zmierzona przez użytkownika. Wersja 0.4.3 przeszła 43 testy, kompilację strict i kontrolę składni; jej działanie w zakresie przygotowania wydruku oraz wydajność do pojawienia się okna zapisu zostały potwierdzone przez użytkownika w rzeczywistym Obsidianie na Windowsie. Test 65-stronicowego PDF w 600 DPI zakończył się po 40 s, z maksymalnym RAM podczas renderowania 540 MB i szczytowym RAM 1033 MB. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
 - Wersja 0.5.0 nie zmienia silnika rastrowego. Testy symulacyjne i układ w Chromium zostały zweryfikowane; użytkownik potwierdził działanie nowego okna w Obsidianie na Windowsie i zaakceptował rozmiar podglądu. Nie przeprowadzono oddzielnego pomiaru wydajności ani fizycznego wydruku w 600 DPI dla tej wersji.
 - Obsługa PDF zabezpieczonych hasłem zależy od mechanizmów szyfrowania dostępnych w PDF.js; wymagane jest poprawne hasło, jeśli dokument go wymaga.
-- Druk jest rastrowy, a nie wektorowy. Sterownik może zmieniać skalę i marginesy.
+- Od 0.6.1 domyślny jest tryb hybrydowy: PDFium dla obsługiwanych konfiguracji i PDF.js/Electron dla pozostałych. PDF zabezpieczone, formularze i zaawansowane układy nadal korzystają z rastra. Sterownik może zmieniać skalę i marginesy, a PDFium nie gwarantuje zachowania wszystkich elementów wektorowych. Automatyczny fallback nie działa po GO ani w przypadku niewykrytego błędu wizualnego.
 - Automatyczny dupleks wymaga obsługi przez drukarkę i sterownik. Ręczny dupleks nie jest automatyzowany przez wtyczkę.
 - Lista drukarek oznacza zarejestrowane kolejki, a nie potwierdzony stan online. Sukces wysłania zadania nie oznacza potwierdzenia fizycznego wydruku.
 - Zależność od desktopowych API Electron i wewnętrznych elementów widoku PDF Obsidiana może wymagać aktualizacji po zmianach aplikacji. Zgodność ze wszystkimi wersjami Obsidiana nie została zweryfikowana.

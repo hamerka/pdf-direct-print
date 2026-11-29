@@ -1,5 +1,18 @@
 # Historia zmian
 
+## 0.6.1
+- Domyślny tryb hybrydowy: PDFium/GDI/EMF, automatyczny raster PDF.js przy nieobsługiwanej konfiguracji i wykrytych błędach przed GO. Po GO brak automatycznego ponowienia, również w razie awarii GDI. `FPDF_RenderPage` zwraca void, więc poprawność wizualna nie jest automatycznie potwierdzana.
+- Usunięto ucinane menu wyboru silnika z okna drukowania; dodano zakładkę ustawień wtyczki z przełącznikiem Wymuś druk rastrowy i domyślnym DPI (300 dla nowych instalacji, dostępne także 150, 200 i 600). DPI pojedynczego zadania pozostaje regulowane; nie zmienia domyślnego ustawienia.
+- Migracja starych ustawień do trybu hybrydowego, zachowanie drukarki i zapisanej jakości; nowy przełącznik `forceRaster` zapamiętywany w data.json. Niezmienione biblioteki, proces natywny i silnik rasteryzacji.
+- 66/66 testów automatycznych, kompilacja strict, kontrola składni. Testy symulują błędy przed i po GO, anulowanie, wybór silnika, zachowanie preferencji i brak powtórnego wydruku. Potwierdzono w rzeczywistym Obsidianie na Windows 11 działanie wymuszenia rastra, powrót do trybu hybrydowego oraz automatyczny fallback po czasowej zmianie nazwy katalogu native/. Rzeczywisty błąd GDI i trwałość preferencji po restarcie nie zostały osobno zweryfikowane.
+
+## 0.6.0
+- Nowy silnik PDFium + Koffi (Windows GDI/EMF), wykonywany w osobnym procesie Node.js. Bazuje na stabilnej 0.5.0; nie zawiera eksperymentu drukowania PDF przez Chromium.
+- Wybór silnika Rastrowy, Wektorowy, Automatyczny; raster pozostaje domyślny. Nowy silnik obsługuje standardowy rozmiar i konkretną drukarkę; dokumenty szyfrowane, formularze, bardziej złożone układy oraz systemowy dialog pozostają w ścieżce rastrowej w trybie automatycznym.
+- Instalacja natywnych zależności przez setup-vector.ps1, z przypiętymi wersjami i kontrolą SHA-256 archiwum PDFium. Brak powtórnego drukowania po rozpoczęciu zadania.
+- Kompilacja strict oraz 58/58 testów (49 wcześniejszych i 9 nowych, w tym symulacja protokołu procesu pomocniczego); użytkownik potwierdził instalację PDFium i Koffi oraz wydruk przez Microsoft Print to PDF na Windows 11. Analiza jednostronicowego pliku wynikowego: 126 ścieżek wektorowych, 0 obrazów rastrowych, 0 czcionek; tekst w postaci konturów. Fizyczna drukarka i wszystkie konfiguracje pozostają niezweryfikowane.
+- Pomiar 65 stron: około 1 s do okna zapisu, około 50 s działania Node.js i około 80 MB jego szczytowego RAM (pomiar ręczny). W osobnym przebiegu Obsidian zużywał około 522–525 MiB bez istotnego wzrostu, a monitorowane procesy drukowania Windows osiągnęły 876,1 MiB. Skrypt nie wykrył Node.js; wyniki pochodzą z próbek logu i pomiaru ręcznego. Nie porównywano całkowitego czasu wydruku ani całkowitego RAM obu silników.
+
 ## 0.5.0
 - Powiększono okno drukowania (do 96% obszaru aplikacji i maks. 1500 px szerokości) oraz obszar podglądu. Przewijane ustawienia po lewej, większy podgląd po prawej; układ jednokolumnowy przy wąskim oknie.
 - Uporządkowano nagłówek, informacje o arkuszu i nawigację. Przeniesiono style okna do `styles.css`.

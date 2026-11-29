@@ -7,15 +7,15 @@ const path=require('node:path');
 const os=require('node:os');
 const {inflateSync}=require('node:zlib');
 const source=fs.readFileSync(path.join(__dirname,'../main.js'),'utf8');
-function setup({pending=false}={}){
+function setup({pending=false,nativeRoot}={}){
  const canvases=[],transforms=[],notices=[],updates=[],allocations=[],readbacks=[];let cleanups=0,cancels=0,destroys=0,prints=0,activeModal,dir,signalRender;
  const started=new Promise(resolve=>signalRender=resolve);
  const element=()=>({classList:{add(){}},setText(text){updates.push(text);},createDiv(){return element();},createEl(){return element();},removeAttribute(){},empty(){}});
  class Modal{constructor(){this.contentEl=element();this.titleEl=element();}open(){activeModal=this;this.onOpen();}close(){this.onClose();}}
  class BrowserWindow{constructor(){this.webContents={executeJavaScript:async()=>true,print:(settings,cb)=>{prints++;cb(true);},getPrintersAsync:async()=>[{name:'Brother'}]};}async loadFile(file){assert.ok(fs.existsSync(file));}isDestroyed(){return !!this.dead;}destroy(){this.dead=true;this.onclosed?.();}once(event,cb){this.onclosed=cb;}show(){}focus(){}}
  const fsp={...fs.promises,async mkdtemp(prefix){dir=await fs.promises.mkdtemp(prefix);return dir;}};
- const context=vm.createContext({module:{exports:{}},setTimeout,clearTimeout,Buffer,console,
-   require:id=>id==='obsidian'?{Plugin:class{},Modal,TFile:class{},Notice:class{constructor(text){notices.push(text);}}}:id==='@electron/remote'?{BrowserWindow}:id==='fs'?{...fs,promises:fsp}:require(id),
+ const context=vm.createContext({module:{exports:{}},setTimeout,clearTimeout,setInterval,clearInterval,Buffer,console,
+   require:id=>id==='process'&&nativeRoot?{...process,platform:'win32'}:id==='obsidian'?{Plugin:class{},PluginSettingTab:class{},Modal,TFile:class{},Notice:class{constructor(text){notices.push(text);}}}:id==='@electron/remote'?{BrowserWindow}:id==='fs'?{...fs,promises:fsp}:require(id),
    document:{createElement(){let w=0,h=0;const canvas={get width(){return w;},set width(value){w=value;if(w&&h)allocations.push([w,h]);},get height(){return h;},set height(value){h=value;if(w&&h)allocations.push([w,h]);}};canvases.push(canvas);
      const ctx={fillRect(){},save(){},restore(){},beginPath(){},rect(){},clip(){},drawImage(){},strokeRect(){},getImageData(x,y,w,h){readbacks.push([x,y,w,h]);const data=new Uint8ClampedArray(w*h*4);for(let i=0;i<data.length;i+=4){data[i]=10;data[i+1]=20;data[i+2]=30;data[i+3]=255;}return {data};},putImageData(){}};
      canvas.getContext=()=>ctx;canvas.toBlob=cb=>cb({arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer});return canvas;
@@ -27,6 +27,7 @@ function setup({pending=false}={}){
  const pdf={numPages:1,async getPage(){return page;}};
  const task={async destroy(){destroys++;}};
  const plugin=new api.PDFDirectPrint();plugin.app={};plugin.defaults={...api.DEFAULTS};plugin.saveData=async()=>{};plugin.stopped=false;
+ if(nativeRoot){plugin.manifest={dir:"plugin"};plugin.app.vault={adapter:{getFullPath:()=>nativeRoot},readBinary:async()=>new Uint8Array([1,2,3]).buffer};}
  return {api,canvases,transforms,notices,updates,allocations,readbacks,pdf,task,plugin,started,modal:()=>activeModal,dir:()=>dir,counts:()=>({cleanups,cancels,destroys,prints})};
 }
 function parsePNG(bytes){
@@ -147,4 +148,27 @@ test('grayscale streamed PNG has grayscale IHDR and exact decoded luminance',asy
 test('cancellation after readback stops encoding and releases all canvases',async()=>{
  const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,dpi:600},plan=await api.makePlan(pdf,o,new Map());let cancelled=false;
  const gen=api.sheetRows(pdf,plan,0,o,{},()=>{if(cancelled)throw Error('Anulowano');},()=>{});await gen.next();cancelled=true;await assert.rejects(gen.next(),/Anulowano/);assert.equal(s.readbacks.length,1);assert.equal(s.counts().cleanups,1);assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));
+});
+
+function fakeNative(source){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'pdp-hybrid-'));
+ fs.mkdirSync(path.join(root,'native'));fs.writeFileSync(path.join(root,'native','node-path.json'),JSON.stringify(process.execPath));
+ fs.writeFileSync(path.join(root,'nativeworker.js'),source);return root;
+}
+const nativeResponse=(first,second)=>`const rl=require('readline').createInterface({input:process.stdin});let n=0;rl.on('line',line=>{if(++n===1){console.log(JSON.stringify(${JSON.stringify(first)}));if(${JSON.stringify(first.status)}!=='ready')rl.close();}else{console.log(JSON.stringify(${JSON.stringify(second)}));rl.close();}});`;
+test('hybrid uses raster exactly once when GDI preparation fails before GO',async()=>{
+ const root=fakeNative(nativeResponse({status:'error',message:'CreateDCW failed'},{}));
+ try{const s=setup({nativeRoot:root});const o={...s.api.DEFAULTS,dpi:150,deviceName:'Brother'};await s.plugin.print({name:'test.pdf'},o,{pdf:s.pdf,task:s.task,printLimit:Infinity});assert.equal(s.counts().prints,1);assert.ok(s.notices.some(x=>x.includes('CreateDCW failed')&&x.includes('rastrowy')));assert.equal(s.counts().destroys,1);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('hybrid never resubmits as bitmap after native GO, even if GDI fails',async()=>{
+ const root=fakeNative(nativeResponse({status:'ready'},{status:'error',message:'EndPage failed'}));
+ try{const s=setup({nativeRoot:root});const o={...s.api.DEFAULTS,dpi:150,deviceName:'Brother'};await s.plugin.print({name:'test.pdf'},o,{pdf:s.pdf,task:s.task,printLimit:Infinity});assert.equal(s.counts().prints,0);assert.equal(s.transforms.length,0);assert.ok(s.notices.some(x=>x.includes('EndPage failed')&&x.includes('kolejkę')));}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('forced raster does not launch the native worker even if it is available',async()=>{
+ const root=fakeNative(`require('fs').writeFileSync('launched','yes');process.exit(1);`);
+ try{const s=setup({nativeRoot:root});const o={...s.api.DEFAULTS,engine:'raster',dpi:150,deviceName:'Brother'};await s.plugin.print({name:'test.pdf'},o,{pdf:s.pdf,task:s.task,printLimit:Infinity});assert.equal(s.counts().prints,1);assert.equal(fs.existsSync(path.join(root,'launched')),false);}finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('successful hybrid vector job skips bitmap creation and Electron print',async()=>{
+ const root=fakeNative(nativeResponse({status:'ready'},{status:'ok'}));
+ try{const s=setup({nativeRoot:root});const o={...s.api.DEFAULTS,dpi:150,deviceName:'Brother'};await s.plugin.print({name:'test.pdf'},o,{pdf:s.pdf,task:s.task,printLimit:Infinity});assert.equal(s.counts().prints,0);assert.equal(s.transforms.length,0);assert.equal(s.plugin.defaults.deviceName,'Brother');assert.ok(s.notices.some(x=>x.includes('zadanie wysłane')));}finally{fs.rmSync(root,{recursive:true,force:true});}
 });

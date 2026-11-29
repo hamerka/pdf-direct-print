@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const dir = path.join(root, '.build');
-const files = fs.readdirSync(dir).filter(name => /^[a-z]+\.js$/.test(name)).sort();
+const files = fs.readdirSync(dir).filter(name => /^[a-z]+\.js$/.test(name) && name !== 'nativeworker.js').sort();
+fs.copyFileSync(path.join(dir,'nativeworker.js'),path.join(root,'nativeworker.js'));
 if (!files.includes('main.js')) throw new Error('Missing compiled entry; run tsc first.');
 const factories = files.map(name => {
   const id = './' + name.slice(0, -3);

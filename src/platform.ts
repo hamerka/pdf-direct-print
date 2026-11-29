@@ -9,11 +9,12 @@ interface MenuItem { setTitle(title:string):this; setIcon(icon:string):this; onC
 interface Menu { addItem(cb:(item:MenuItem)=>void):void; }
 interface Leaf { view:PDFView; }
 interface Workspace { getActiveFile():PDFFile|null; getLeavesOfType(type:string):Leaf[]; activeLeaf?:Leaf|null; on(event:'file-menu',cb:(menu:Menu,file:PDFFile)=>void):unknown; on(event:'layout-change'|'active-leaf-change'|'file-open',cb:()=>void):unknown; onLayoutReady(cb:()=>void):void; }
-export interface App { workspace:Workspace; vault:{readBinary(file:PDFFile):Promise<ArrayBuffer>}; }
-interface PluginInstance { app:App; loadData():Promise<any>; saveData(data:unknown):Promise<void>; addCommand(command:{id:string;name:string;checkCallback:(checking:boolean)=>boolean}):void; registerEvent(event:unknown):void; registerInterval(id:number):void; }
+export interface App { workspace:Workspace; vault:{readBinary(file:PDFFile):Promise<ArrayBuffer>;adapter?:{getFullPath?(path:string):string}}; }
+interface SettingTabInstance { containerEl:HTMLElement; display():void; }
+interface PluginInstance { addSettingTab(tab:SettingTabInstance):void; app:App; manifest?:{dir?:string}; loadData():Promise<any>; saveData(data:unknown):Promise<void>; addCommand(command:{id:string;name:string;checkCallback:(checking:boolean)=>boolean}):void; registerEvent(event:unknown):void; registerInterval(id:number):void; }
 interface ModalInstance { app:App; contentEl:HTMLElement; titleEl:HTMLElement; modalEl:HTMLElement; open():void; close():void; }
-interface ObsidianAPI { Plugin:new (...args:any[])=>PluginInstance; Modal:new(app:App)=>ModalInstance; Setting:new(el:HTMLElement)=>SettingInstance; Notice:new(message:string,duration?:number)=>NoticeInstance; TFile:new(...args:any[])=>PDFFile; setIcon(el:HTMLElement,icon:string):void; loadPdfJs?:()=>Promise<PDFLibrary>; }
-export const {Plugin,Modal,Setting,Notice,TFile,setIcon,loadPdfJs}=require('obsidian') as ObsidianAPI;
+interface ObsidianAPI { PluginSettingTab:new(app:App,plugin:PluginInstance)=>SettingTabInstance; Plugin:new (...args:any[])=>PluginInstance; Modal:new(app:App)=>ModalInstance; Setting:new(el:HTMLElement)=>SettingInstance; Notice:new(message:string,duration?:number)=>NoticeInstance; TFile:new(...args:any[])=>PDFFile; setIcon(el:HTMLElement,icon:string):void; loadPdfJs?:()=>Promise<PDFLibrary>; }
+export const {Plugin,PluginSettingTab,Modal,Setting,Notice,TFile,setIcon,loadPdfJs}=require('obsidian') as ObsidianAPI;
 export interface WebContents { getPrintersAsync?():Promise<PrinterInfo[]>; getPrinters?():PrinterInfo[]; executeJavaScript(code:string):Promise<unknown>; print(settings:unknown,callback:(success:boolean,reason?:string)=>void):void; }
 export interface PrintWindow { webContents:WebContents; loadFile(path:string):Promise<void>; show():void; focus():void; once(event:'closed',cb:()=>void):void; isDestroyed():boolean; destroy():void; }
 export interface ElectronRemote { BrowserWindow:new(options:unknown)=>PrintWindow; getCurrentWebContents?():WebContents; getCurrentWindow?():PrintWindow; }

@@ -15,7 +15,7 @@ function setup({password=null,permissions=null,fail=null}={}){
    queueMicrotask(()=>{if(fail)reject(fail);else if(password===null)resolve(pdf);else task.onPassword(update,1);});
    return task;
  }};
- const context=vm.createContext({module:{exports:{}},require:id=>id==='obsidian'?{Plugin:class{},Modal:class{},TFile:class{},loadPdfJs:async()=>lib}:require(id)});
+ const context=vm.createContext({module:{exports:{}},require:id=>id==='obsidian'?{Plugin:class{},PluginSettingTab:class{},Modal:class{},TFile:class{},loadPdfJs:async()=>lib}:require(id)});
  vm.runInContext(source+"\nmodule.exports={PDFDirectPrint:module.exports,...__pdpLoad('./settings'),...__pdpLoad('./pages'),...__pdpLoad('./pdf'),...__pdpLoad('./layout'),...__pdpLoad('./render'),...__pdpLoad('./printers'),...__pdpLoad('./modal')};",context);
  const api=context.module.exports;
  const app={vault:{async readBinary(){reads++;return new ArrayBuffer(10);}}};

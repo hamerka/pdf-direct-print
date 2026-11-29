@@ -11,7 +11,7 @@ export interface Rect { x:number; y:number; w:number; h:number; }
 export interface Size { w:number; h:number; }
 export interface VisiblePart extends Rect { ratio:number; }
 export interface PrintSettings {
- range:string; pageMode:'all'|'current'|'range'|'view'; parity:'all'|'odd'|'even'; reverse:boolean;
+ engine?:'raster'|'vector'|'auto'; range:string; pageMode:'all'|'current'|'range'|'view'; parity:'all'|'odd'|'even'; reverse:boolean;
  currentPage:number|null; visiblePart?:VisiblePart|null; paper:Paper; orientation:Orientation;
  dpi:DPI; deviceName:string; copies:number; mode:LayoutMode; sizing:Sizing; percent:number;
  margin:number; duplex:boolean; edge:Edge; color:boolean; nup:number; order:'row'|'column'|'reverseRow';

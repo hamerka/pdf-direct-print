@@ -6,7 +6,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../main.js'),'utf8');
 const renderCalls=[],drawCalls=[];
-const context=vm.createContext({module:{exports:{}},require:id=>id==='obsidian'?{Plugin:class{},Modal:class{},TFile:class{}}:require(id),document:{createElement:()=>{const canvas={width:0,height:0};const ctx={fillRect(){},save(){},restore(){},beginPath(){},rect(){},clip(){},drawImage(img,x,y){drawCalls.push([img.width,img.height,x,y]);},strokeRect(){},getImageData(x,y,w,h){return {data:new Uint8ClampedArray([100,150,200,255])};},putImageData(){}};canvas.getContext=()=>ctx;return canvas;}}});
+const context=vm.createContext({module:{exports:{}},require:id=>id==='obsidian'?{Plugin:class{},PluginSettingTab:class{},Modal:class{},TFile:class{}}:require(id),document:{createElement:()=>{const canvas={width:0,height:0};const ctx={fillRect(){},save(){},restore(){},beginPath(){},rect(){},clip(){},drawImage(img,x,y){drawCalls.push([img.width,img.height,x,y]);},strokeRect(){},getImageData(x,y,w,h){return {data:new Uint8ClampedArray([100,150,200,255])};},putImageData(){}};canvas.getContext=()=>ctx;return canvas;}}});
 vm.runInContext(source+"\nmodule.exports={PDFDirectPrint:module.exports,...__pdpLoad('./settings'),...__pdpLoad('./pages'),...__pdpLoad('./pdf'),...__pdpLoad('./layout'),...__pdpLoad('./render'),...__pdpLoad('./printers'),...__pdpLoad('./modal')};",context);
 const api=context.module.exports;
 const plain=x=>JSON.parse(JSON.stringify(x));
@@ -38,11 +38,17 @@ test('preview stays small and uses a single render',async()=>{renderCalls.length
 test('range, parity, reverse, and invalid range',()=>{assert.deepEqual(plain(api.parseRange('1-3, 3, 5',8)),[1,2,3,5]);assert.deepEqual(plain(api.chosenPages(opts({pageMode:'range',range:'1-8',parity:'even',reverse:true}),8)),[8,6,4,2]);assert.throws(()=>api.parseRange('8-9',8));});
 test('all layout modes and duplex',async()=>{for(const [mode,count,duplex] of [['size',8,'longEdge'],['multiple',2,'longEdge'],['booklet',4,'shortEdge'],['poster',8,'simplex']]){const o=opts({mode,duplex:true,nup:4,posterScale:50,dpi:600});const plan=await api.makePlan(pdf,o,new Map());assert.equal(plan.sheets.length,count);assert.equal(plan.duplex,duplex);}});
 test('direct printing uses selected queue and unavailable queue is rejected',async()=>{const o=opts({deviceName:'Brother',dpi:600});const plan=await api.makePlan(pdf,o,new Map());assert.equal(api.printSettings(o,plan).deviceName,'Brother');assert.equal(api.printSettings(o,plan).silent,true);await assert.rejects(api.verifyPrinter({getPrintersAsync:async()=>[{name:'Other'}]},'Brother'));});
-test('saved printer and 600 DPI are restored on plugin load',async()=>{const p=new api.PDFDirectPrint();p.loadData=async()=>({deviceName:'Brother',dpi:600});p.addCommand=()=>{};p.registerEvent=()=>{};p.registerInterval=()=>{};p.app={workspace:{on(){},onLayoutReady(){}}};context.window={setInterval:()=>1};await p.onload();assert.equal(p.defaults.dpi,600);assert.equal(p.defaults.deviceName,'Brother');});
+test('saved printer and 600 DPI are restored on plugin load',async()=>{const p=new api.PDFDirectPrint();p.loadData=async()=>({deviceName:'Brother',dpi:600});p.addCommand=()=>{};p.addSettingTab=()=>{};p.registerEvent=()=>{};p.registerInterval=()=>{};p.app={workspace:{on(){},onLayoutReady(){}}};context.window={setInterval:()=>1};await p.onload();assert.equal(p.defaults.dpi,600);assert.equal(p.defaults.deviceName,'Brother');});
 
 test('rendering a borrowed page does not call cleanup on the native viewer page',async()=>{
  let cleanups=0;const doc={numPages:1,async getPage(){return {getViewport:({scale})=>({width:595*scale,height:842*scale}),render:()=>({promise:Promise.resolve()}),cleanup(){cleanups++;}};}};
  const o=opts({dpi:150});const plan=await api.makePlan(doc,o,new Map());
  await api.renderSheet(doc,plan,0,o,2,{borrowed:{}});assert.equal(cleanups,0);
  await api.renderSheet(doc,plan,0,o,2,{});assert.equal(cleanups,1);
+});
+
+test('settings force-raster switch persists independently of legacy engine and DPI remains configurable',async()=>{
+ const p=new api.PDFDirectPrint();let saved;let tab;p.loadData=async()=>({engine:'raster',deviceName:'Brother',dpi:600});p.saveData=async data=>{saved=data;};p.addCommand=()=>{};p.addSettingTab=t=>{tab=t;};p.registerEvent=()=>{};p.registerInterval=()=>{};p.app={workspace:{on(){},onLayoutReady(){}}};context.window={setInterval:()=>1};await p.onload();assert.ok(tab);assert.equal(p.defaults.engine,'auto');assert.equal(p.defaults.dpi,600);
+ await p.updatePreference('raster',300);assert.equal(saved.forceRaster,true);assert.equal(saved.dpi,300);assert.equal(saved.deviceName,'Brother');assert.equal('engine' in saved,false);
+ p.loadData=async()=>saved;await p.onload();assert.equal(p.defaults.engine,'raster');await p.updatePreference('auto');assert.equal(saved.forceRaster,false);assert.equal(saved.dpi,300);
 });

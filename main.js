@@ -172,6 +172,7 @@ const printers_1 = require("./printers");
 const layout_1 = require("./layout");
 const render_1 = require("./render");
 const png_1 = require("./png");
+const vector_1 = require("./vector");
 const progress_1 = require("./progress");
 class PDFDirectPrint extends platform_1.Plugin {
     async onload() {
@@ -183,6 +184,7 @@ class PDFDirectPrint extends platform_1.Plugin {
         try {
             const saved = await this.loadData();
             if (saved) {
+                this.defaults.engine = (0, settings_1.savedEngine)(saved);
                 if (Object.hasOwn(settings_1.PAPERS, saved.paper))
                     this.defaults.paper = saved.paper;
                 if (['auto', 'portrait', 'landscape'].includes(saved.orientation))
@@ -202,6 +204,7 @@ class PDFDirectPrint extends platform_1.Plugin {
         catch (_) { }
         if (this.stopped)
             return;
+        this.addSettingTab(new PrintPreferences(this));
         this.addCommand({ id: 'print-current-pdf', name: 'Drukuj otwarty PDF', checkCallback: checking => {
                 const file = this.app.workspace.getActiveFile();
                 if (!(0, pages_1.isPDF)(file))
@@ -220,6 +223,23 @@ class PDFDirectPrint extends platform_1.Plugin {
         this.app.workspace.onLayoutReady(() => { if (!this.stopped)
             this.refresh(); });
         this.registerInterval(window.setInterval(() => this.refresh(), 1000));
+    }
+    async persistPreferences() {
+        const { engine, ...rest } = this.defaults;
+        await this.saveData({ ...rest, forceRaster: engine === 'raster' });
+    }
+    async updatePreference(engine, dpi) {
+        if (engine !== undefined)
+            this.defaults.engine = engine;
+        if (dpi !== undefined)
+            this.defaults.dpi = dpi;
+        try {
+            await this.persistPreferences();
+        }
+        catch (e) {
+            new platform_1.Notice('Nie udało się zapisać ustawień PDF Direct Print.');
+            console.warn(e);
+        }
     }
     refresh() {
         if (this.stopped)
@@ -281,10 +301,9 @@ class PDFDirectPrint extends platform_1.Plugin {
             job.progress.open();
             await (0, png_1.yieldToUI)();
             check();
-            const BrowserWindow = (0, printers_1.getBrowserWindow)();
-            this.defaults = { ...this.defaults, paper: opts.paper, orientation: opts.orientation, dpi: opts.dpi, duplex: opts.duplex, edge: opts.edge, margin: opts.margin };
+            this.defaults = { ...this.defaults, paper: opts.paper, orientation: opts.orientation, duplex: opts.duplex, edge: opts.edge, margin: opts.margin };
             try {
-                await this.saveData(this.defaults);
+                await this.persistPreferences();
             }
             catch (_) { }
             check();
@@ -297,6 +316,47 @@ class PDFDirectPrint extends platform_1.Plugin {
             check();
             job.dir = await platform_1.fs.mkdtemp(platform_1.path.join(platform_1.os.tmpdir(), 'obsidian-pdf-print-'));
             check();
+            if (opts.engine !== 'raster') {
+                const limit = loaded?.printLimit ?? job.printLimit;
+                let reason = (0, vector_1.vectorReason)(opts, limit, require('process').platform);
+                const dir = this.manifest?.dir;
+                const root = dir && this.app.vault.adapter?.getFullPath?.(dir);
+                if (!root && !reason)
+                    reason = 'Nie można ustalić folderu wtyczki PDFium.';
+                if (!reason && root) {
+                    job.progress.update('PDFium: przygotowanie oryginalnego dokumentu…');
+                    const stamp = file.stat?.mtime, original = await this.app.vault.readBinary(file);
+                    check();
+                    if (stamp !== file.stat?.mtime)
+                        throw Error('Plik zmienił się podczas odczytu.');
+                    const source = platform_1.path.join(job.dir, 'original.pdf');
+                    await platform_1.fs.writeFile(source, new Uint8Array(original));
+                    check();
+                    const result = await (0, vector_1.runNative)(root, { file: source, title: file.name, opts, plan, pageCount: pdf.numPages }, () => {
+                        check();
+                        job.submitted = true;
+                        job.progress?.finish();
+                        job.progress = null;
+                        new platform_1.Notice('PDFium: przekazywanie wydruku do systemu Windows…', 5000);
+                    }, check);
+                    if (result.status === 'ok') {
+                        this.defaults.deviceName = opts.deviceName;
+                        try {
+                            await this.persistPreferences();
+                        }
+                        catch (_) { }
+                        if (!this.stopped)
+                            new platform_1.Notice('PDFium: zadanie wysłane do systemu Windows.');
+                        return;
+                    }
+                    if (job.submitted || result.status === 'error')
+                        throw Error((result.message || 'PDFium: błąd wydruku.') + ' Sprawdź kolejkę przed ponowieniem. W razie potrzeby włącz Wymuś druk rastrowy w ustawieniach.');
+                    reason = result.message || 'PDFium niedostępny.';
+                }
+                check();
+                new platform_1.Notice((reason || 'PDFium niedostępny.') + ' Przełączono na druk rastrowy.', 7000);
+            }
+            const BrowserWindow = (0, printers_1.getBrowserWindow)();
             const layoutMs = Date.now() - started, rasterStart = Date.now();
             for (let i = 0; i < plan.sheets.length; i++) {
                 check();
@@ -333,7 +393,7 @@ class PDFDirectPrint extends platform_1.Plugin {
             await (0, printers_1.verifyPrinter)(win.webContents, settings.deviceName);
             check();
             const handoffMs = Date.now() - finalStart;
-            console.info('PDF Direct Print 0.5.0 — przygotowanie (ms)', { sheets: plan.sheets.length, dpi: opts.dpi, layoutMs, rasterMs, pdfRenderMs: metrics.renderMs, pixelConversionMs: metrics.pixelsMs, pixelReadbackMs: metrics.readbackMs, rowEncodingMs: metrics.rowEncodingMs, readbackCalls: metrics.readbackCalls, handoffMs, totalMs: Date.now() - started });
+            console.info('PDF Direct Print 0.6.1 — przygotowanie (ms)', { sheets: plan.sheets.length, dpi: opts.dpi, layoutMs, rasterMs, pdfRenderMs: metrics.renderMs, pixelConversionMs: metrics.pixelsMs, pixelReadbackMs: metrics.readbackMs, rowEncodingMs: metrics.rowEncodingMs, readbackCalls: metrics.readbackCalls, handoffMs, totalMs: Date.now() - started });
             job.submitted = true;
             job.progress.finish();
             job.progress = null;
@@ -349,12 +409,12 @@ class PDFDirectPrint extends platform_1.Plugin {
                 reject(e);
             } });
             check();
-            console.info('PDF Direct Print 0.5.0 — odpowiedź systemu (ms)', { durationMs: Date.now() - printStart, success: result.success });
+            console.info('PDF Direct Print 0.6.1 — odpowiedź systemu (ms)', { durationMs: Date.now() - printStart, success: result.success });
             if (result.success) {
                 if (settings.deviceName) {
                     this.defaults.deviceName = settings.deviceName;
                     try {
-                        await this.saveData(this.defaults);
+                        await this.persistPreferences();
                     }
                     catch (e) {
                         console.warn('PDF Direct Print: nie udało się zapisać drukarki', e);
@@ -414,6 +474,21 @@ class PDFDirectPrint extends platform_1.Plugin {
         j.progress?.finish();
     } }
 }
+class PrintPreferences extends platform_1.PluginSettingTab {
+    plugin;
+    constructor(plugin) {
+        super(plugin.app, plugin);
+        this.plugin = plugin;
+    }
+    display() {
+        const el = this.containerEl;
+        el.empty();
+        new platform_1.Setting(el).setName('Wymuś druk rastrowy').setDesc('Wyłączone: tryb hybrydowy (PDFium, a w razie braku obsługi lub wykrytego błędu przed wysłaniem — raster). Włączone: zawsze PDF.js.').addToggle(t => t.setValue(this.plugin.defaults.engine === 'raster').onChange(v => void this.plugin.updatePreference(v ? 'raster' : 'auto')));
+        new platform_1.Setting(el).setName('Domyślna rozdzielczość rastra').setDesc('Dotyczy wydruku rastrowego i automatycznego przejścia na raster. W oknie drukowania można ją zmienić dla pojedynczego wydruku.').addDropdown(d => { for (const dpi of settings_1.SUPPORTED_DPI)
+            d.addOption(String(dpi), `${dpi} DPI`); d.setValue(String(this.plugin.defaults.dpi)).onChange(v => { const dpi = Number(v); if (settings_1.SUPPORTED_DPI.includes(dpi))
+            void this.plugin.updatePreference(undefined, dpi); }); });
+    }
+}
 module.exports = PDFDirectPrint;
 
 },
@@ -467,6 +542,7 @@ class PrintOptions extends platform_1.Modal {
             s.setDesc(desc); let result; s.addToggle(t => { result = t; t.setValue(o[key]).onChange(v => change(key, v)); }); return result; };
         const number = (parent, name, key, min, max, step = 1) => { let input; new platform_1.Setting(parent).setName(name).addText(t => { input = t.inputEl; input.type = 'number'; input.min = String(min); input.max = String(max); input.step = String(step); t.setValue(String(o[key])).onChange(v => change(key, v.trim() === '' ? NaN : Number(v))); }); return input; };
         const printers = section('Drukarka');
+        new platform_1.Setting(printers).setName(o.engine === 'raster' ? 'Tryb wydruku: rastrowy' : 'Tryb wydruku: hybrydowy').setDesc(o.engine === 'raster' ? 'Wymuszony w ustawieniach wtyczki.' : 'PDFium, jeśli obsługiwany; w przeciwnym razie raster. Zmiana trybu w ustawieniach wtyczki.');
         const ps = new platform_1.Setting(printers).setName('Urządzenie');
         ps.addDropdown(d => { this.printerDropdown = d; d.selectEl.classList.add('pdf-direct-print-printer'); d.addOption('', 'Systemowe okno drukowania').setValue('').onChange(v => { o.deviceName = v; this.missingPrinter = !!v && !this.printers.some(p => p.name === v); this.updatePrintMode(); }); });
         ps.addButton(b => { this.refreshButton = b; b.setIcon('refresh-cw').setTooltip('Odśwież listę').onClick(() => void this.refreshPrinters()); });
@@ -513,7 +589,7 @@ class PrintOptions extends platform_1.Modal {
         number(paper, 'Margines (mm)', 'margin', 0, 30, 0.5);
         this.duplexToggle = toggle(paper, 'Drukowanie na obu stronach', 'duplex', 'Wymaga obsługi przez drukarkę i sterownik. Przy ręcznym dupleksie użyj okna systemowego i właściwości drukarki.');
         this.edgeDropdown = dropdown(paper, 'Odwracanie arkusza', 'edge', [['longEdge', 'Długa krawędź'], ['shortEdge', 'Krótka krawędź']]);
-        this.dpiDropdown = dropdown(paper, 'Jakość wydruku', 'dpi', settings_1.SUPPORTED_DPI.map(dpi => [dpi, `${dpi} DPI`]), '600 DPI: większe zużycie pamięci i dłuższe przygotowanie wydruku.');
+        this.dpiDropdown = dropdown(paper, 'Rozdzielczość rastra', 'dpi', settings_1.SUPPORTED_DPI.map(dpi => [dpi, `${dpi} DPI`]), 'Dotyczy tylko rastra (także awaryjnego). W PDFium jakość określa sterownik. 600 DPI wymaga więcej pamięci.');
         const heading = preview.createDiv({ cls: 'pdp-preview-heading' });
         heading.createEl('h4', { text: 'Podgląd wydruku' });
         this.summary = heading.createDiv({ cls: 'pdp-label', text: 'Odczytywanie dokumentu…' });
@@ -1063,8 +1139,8 @@ async function openPDF(app, file, owner, view) {
 "use strict";
 var _a;
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.os = exports.path = exports.fs = exports.loadPdfJs = exports.setIcon = exports.TFile = exports.Notice = exports.Setting = exports.Modal = exports.Plugin = void 0;
-_a = require('obsidian'), exports.Plugin = _a.Plugin, exports.Modal = _a.Modal, exports.Setting = _a.Setting, exports.Notice = _a.Notice, exports.TFile = _a.TFile, exports.setIcon = _a.setIcon, exports.loadPdfJs = _a.loadPdfJs;
+exports.os = exports.path = exports.fs = exports.loadPdfJs = exports.setIcon = exports.TFile = exports.Notice = exports.Setting = exports.Modal = exports.PluginSettingTab = exports.Plugin = void 0;
+_a = require('obsidian'), exports.Plugin = _a.Plugin, exports.PluginSettingTab = _a.PluginSettingTab, exports.Modal = _a.Modal, exports.Setting = _a.Setting, exports.Notice = _a.Notice, exports.TFile = _a.TFile, exports.setIcon = _a.setIcon, exports.loadPdfJs = _a.loadPdfJs;
 exports.fs = require('fs').promises;
 exports.path = require('path');
 exports.os = require('os');
@@ -1571,17 +1647,165 @@ function canvasPNG(canvas) { return new Promise((resolve, reject) => canvas.toBl
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULTS = exports.PAPERS = exports.TILE_SIZE = exports.MAX_CANVAS_PIXELS = exports.MAX_CANVAS_SIDE = exports.SUPPORTED_DPI = void 0;
+exports.savedEngine = savedEngine;
 exports.SUPPORTED_DPI = [150, 200, 300, 600];
 exports.MAX_CANVAS_SIDE = 10000;
 exports.MAX_CANVAS_PIXELS = 72000000;
 exports.TILE_SIZE = 2048;
 exports.PAPERS = { A4: [210, 297], A3: [297, 420], Letter: [215.9, 279.4] };
-exports.DEFAULTS = { range: '', pageMode: 'all', parity: 'all', reverse: false, currentPage: null, paper: 'A4', orientation: 'auto', dpi: 200, deviceName: '', copies: 1, mode: 'size', sizing: 'shrink', percent: 100, margin: 7, duplex: false, edge: 'longEdge', color: true, nup: 2, order: 'row', border: false, posterScale: 100, overlap: 5, binding: 'left' };
+exports.DEFAULTS = { engine: 'auto', range: '', pageMode: 'all', parity: 'all', reverse: false, currentPage: null, paper: 'A4', orientation: 'auto', dpi: 300, deviceName: '', copies: 1, mode: 'size', sizing: 'shrink', percent: 100, margin: 7, duplex: false, edge: 'longEdge', color: true, nup: 2, order: 'row', border: false, posterScale: 100, overlap: 5, binding: 'left' };
+// Legacy engine choice is deliberately not migrated: raster used to be the default.
+function savedEngine(saved) {
+    return typeof saved === 'object' && saved !== null && saved.forceRaster === true ? 'raster' : 'auto';
+}
 
 },
 "./types": function(module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+
+},
+"./vector": function(module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.vectorReason = vectorReason;
+exports.runNative = runNative;
+function vectorReason(opts, limit, platform) {
+    if (platform !== 'win32')
+        return 'PDFium: obsługiwany jest tylko Windows.';
+    if (!opts.deviceName)
+        return 'PDFium: wybierz konkretną drukarkę z listy.';
+    if (opts.mode !== 'size' || opts.pageMode === 'view')
+        return 'PDFium: dostępny jest tylko tryb Rozmiar bez fragmentu strony.';
+    if (limit !== Infinity)
+        return 'PDFium: dokument z ograniczeniami drukowania korzysta z rastra.';
+    if (opts.duplex && opts.copies > 1)
+        return 'PDFium: wiele kopii z dupleksem wymaga trybu rastrowego.';
+    return null;
+}
+// The child must explicitly receive GO before any call to StartDocW. Never
+// repeat a job after this boundary, even if a driver or child crashes.
+function runNative(root, request, onReady, check) {
+    const fs = require('fs'), path = require('path'), cp = require('child_process');
+    let node;
+    try {
+        node = JSON.parse(fs.readFileSync(path.join(root, 'native', 'node-path.json'), 'utf8'));
+        if (typeof node !== 'string' || !path.isAbsolute(node) || !fs.existsSync(node))
+            throw Error();
+    }
+    catch (_) {
+        return Promise.resolve({ status: 'unsupported', message: 'Brak zależności PDFium. Uruchom setup-vector.ps1 w folderze wtyczki.' });
+    }
+    return new Promise((resolve, reject) => {
+        let child;
+        try {
+            child = cp.spawn(node, [path.join(root, 'nativeworker.js')], { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...require('process').env, NODE_OPTIONS: '', NODE_PATH: '' } });
+        }
+        catch (e) {
+            resolve({ status: 'unsupported', message: 'Nie można uruchomić PDFium: ' + String(e) });
+            return;
+        }
+        let ready = false, settled = false, output = '', result = null, err = '', failure = null;
+        const finish = (error) => { if (settled)
+            return; settled = true; clearInterval(poll); clearTimeout(timer); if (error)
+            reject(error);
+        else
+            resolve(result || { status: 'error', message: 'Proces PDFium zakończył się bez potwierdzenia. Sprawdź kolejkę drukarki.' }); };
+        const stop = (e) => { failure = e; try {
+            child.kill();
+        }
+        catch (_) { } };
+        const poll = setInterval(() => { if (!ready)
+            try {
+                check();
+            }
+            catch (e) {
+                stop(e);
+            } }, 100);
+        let safeFailure = false;
+        const timer = setTimeout(() => { if (!ready) {
+            safeFailure = true;
+            stop(Error('Przekroczono czas przygotowania PDFium.'));
+        } }, 60000);
+        child.on('error', (e) => { if (failure || ready)
+            finish(failure || e);
+        else {
+            result = { status: 'unsupported', message: 'Nie można uruchomić PDFium: ' + e.message };
+            finish();
+        } });
+        child.stdin.on('error', (e) => { if (!ready && !failure) {
+            try {
+                check();
+                safeFailure = true;
+                stop(Error('Komunikacja z PDFium: ' + e.message));
+            }
+            catch (cancel) {
+                stop(cancel);
+            }
+        } });
+        child.stderr.on('data', (b) => { err = (err + String(b)).slice(-4000); });
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (chunk) => {
+            output += chunk;
+            let i;
+            while ((i = output.indexOf('\n')) >= 0) {
+                const line = output.slice(0, i);
+                output = output.slice(i + 1);
+                let msg;
+                try {
+                    msg = JSON.parse(line);
+                }
+                catch (_) {
+                    continue;
+                }
+                if (msg.status === 'ready' && !ready && !failure) {
+                    try {
+                        check();
+                        onReady();
+                        ready = true;
+                        child.stdin.end('GO\n');
+                    }
+                    catch (e) {
+                        stop(e);
+                    }
+                }
+                else if (['ok', 'unsupported', 'error'].includes(msg.status)) {
+                    result = msg;
+                    if (!ready)
+                        child.stdin.end();
+                }
+            }
+        });
+        child.on('close', (code) => { if (failure) {
+            if (safeFailure && !ready) {
+                try {
+                    check();
+                    result = { status: 'unsupported', message: failure.message };
+                    finish();
+                }
+                catch (e) {
+                    finish(e);
+                }
+            }
+            else
+                finish(failure);
+            return;
+        } if (code !== 0 || !result) {
+            const message = 'Proces PDFium zakończył się nieprawidłowo' + (err ? ': ' + err : '');
+            if (!ready) {
+                result = { status: 'unsupported', message };
+                finish();
+            }
+            else
+                finish(Error(message + '. Nie ponawiaj przed sprawdzeniem kolejki.'));
+            return;
+        } if (!ready && result.status === 'error')
+            result = { ...result, status: 'unsupported' }; if (!ready && result.status === 'ok')
+            result = { status: 'error', message: 'Nieprawidłowa odpowiedź PDFium przed zatwierdzeniem.' }; if (ready && result.status === 'unsupported')
+            result = { status: 'error', message: 'Niepewny stan zadania PDFium. Sprawdź kolejkę.' }; finish(); });
+        child.stdin.write(JSON.stringify(request) + '\n');
+    });
+}
 
 }
   };

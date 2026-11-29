@@ -1,5 +1,7 @@
 // Narrow declarations for Obsidian DOM helpers and the desktop host. No runtime shim.
-declare function require(id:string):any;
+declare const require:{(id:string):any;main?:unknown};
+declare const module:unknown;
+declare const __dirname:string;
 declare const Buffer:{from(data:ArrayBuffer):Uint8Array};
 interface Window { pdfjsLib?:import('./types').PDFLibrary; }
 interface ObsidianElementOptions { text?:string; cls?:string; attr?:Record<string,string>; }
