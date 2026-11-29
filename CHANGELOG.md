@@ -1,5 +1,12 @@
 # Historia zmian
 
+## 0.6.2
+- Prepared the first public distribution: English README, preserved detailed Polish README, MIT license for project code and third-party notices. The standalone builder includes these documents in the release ZIP. No printing-engine or UI changes. Windows standalone build and basic print verification were confirmed by the maintainer.
+- Lokalny `native/node.exe` zamiast systemowej ścieżki Node.js. Nie odczytuje `node-path.json` i nie szuka Node.js w PATH. Zachowano izolację procesu, tryb hybrydowy, raster i granicę GO.
+- Dodano `build-standalone.ps1` do tworzenia pakietu Windows x64: Node.js 24.22.3 LTS, PDFium 157.0.8086, Koffi 3.3.8 i prebuild x64, licencje, kontrola sum archiwów, test ładowania oraz relokacji ZIP-a przy ograniczonym PATH. Użytkownik gotowego ZIP-a nie uruchamia instalatora ani npm.
+- Usunięto stary `setup-vector.ps1`. Kod źródłowy nie zawiera binariów, a katalogi native/ i dist/ są ignorowane.
+- 68/68 testów automatycznych w środowisku Linux (66 dotychczasowych i 2 nowe). Kompilacja TypeScript strict i składnia poprawne. Generator wydania poprawiono pod kątem inicjalizacji ścieżek w Windows PowerShell 5.1. Na Windows 11 potwierdzono pomyślną budowę i oba testy `PDFium EMF: OK`. Autor potwierdził instalację gotowego ZIP-a w Obsidianie, druk wektorowy, wymuszenie rastra, druk offline oraz uruchamianie dołączonego `native/node.exe`. Nie przeprowadzono pełnych testów zgodności fizycznych drukarek ani rzeczywistych awarii GDI.
+
 ## 0.6.1
 - Domyślny tryb hybrydowy: PDFium/GDI/EMF, automatyczny raster PDF.js przy nieobsługiwanej konfiguracji i wykrytych błędach przed GO. Po GO brak automatycznego ponowienia, również w razie awarii GDI. `FPDF_RenderPage` zwraca void, więc poprawność wizualna nie jest automatycznie potwierdzana.
 - Usunięto ucinane menu wyboru silnika z okna drukowania; dodano zakładkę ustawień wtyczki z przełącznikiem Wymuś druk rastrowy i domyślnym DPI (300 dla nowych instalacji, dostępne także 150, 200 i 600). DPI pojedynczego zadania pozostaje regulowane; nie zmienia domyślnego ustawienia.

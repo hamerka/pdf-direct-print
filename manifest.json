@@ -1,7 +1,7 @@
 {
   "id": "pdf-direct-print",
   "name": "PDF Direct Print",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "minAppVersion": "1.5.0",
   "description": "Print PDF files from the Obsidian PDF viewer directly to a selected system printer or via the system print dialog.",
   "author": "PDF Direct Print contributors",

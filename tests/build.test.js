@@ -26,5 +26,5 @@ test('manifest identity stays compatible with existing installation and versions
  const manifest=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8'));
  const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
  assert.equal(manifest.id,'pdf-direct-print');assert.equal(manifest.isDesktopOnly,true);
- assert.equal(manifest.version,'0.6.1');assert.equal(pkg.version,manifest.version);
+ assert.equal(manifest.version,'0.6.2');assert.equal(pkg.version,manifest.version);
 });

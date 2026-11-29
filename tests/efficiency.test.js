@@ -152,7 +152,7 @@ test('cancellation after readback stops encoding and releases all canvases',asyn
 
 function fakeNative(source){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'pdp-hybrid-'));
- fs.mkdirSync(path.join(root,'native'));fs.writeFileSync(path.join(root,'native','node-path.json'),JSON.stringify(process.execPath));
+ fs.mkdirSync(path.join(root,'native'));try{fs.linkSync(process.execPath,path.join(root,'native','node.exe'));}catch(_){fs.copyFileSync(process.execPath,path.join(root,'native','node.exe'));}
  fs.writeFileSync(path.join(root,'nativeworker.js'),source);return root;
 }
 const nativeResponse=(first,second)=>`const rl=require('readline').createInterface({input:process.stdin});let n=0;rl.on('line',line=>{if(++n===1){console.log(JSON.stringify(${JSON.stringify(first)}));if(${JSON.stringify(first.status)}!=='ready')rl.close();}else{console.log(JSON.stringify(${JSON.stringify(second)}));rl.close();}});`;

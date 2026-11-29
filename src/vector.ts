@@ -13,9 +13,10 @@ export interface NativeResult { status:'ok'|'unsupported'|'error'; message?:stri
 // repeat a job after this boundary, even if a driver or child crashes.
 export function runNative(root:string,request:NativeRequest,onReady:()=>void,check:()=>void):Promise<NativeResult>{
   const fs=require('fs'),path=require('path'),cp=require('child_process');
-  let node:string;
-  try{node=JSON.parse(fs.readFileSync(path.join(root,'native','node-path.json'),'utf8'));if(typeof node!=='string'||!path.isAbsolute(node)||!fs.existsSync(node))throw Error();}
-  catch(_){return Promise.resolve({status:'unsupported',message:'Brak zależności PDFium. Uruchom setup-vector.ps1 w folderze wtyczki.'});}
+  // The standalone release is relocatable; never read a machine-specific path
+  // or search PATH. Missing runtime is a safe pre-GO raster fallback.
+  const node=path.join(root,'native','node.exe');
+  if(!path.isAbsolute(node)||!fs.existsSync(node))return Promise.resolve({status:'unsupported',message:'Brak lokalnego Node.js. Zainstaluj pełny pakiet PDF Direct Print Standalone dla Windows x64.'});
   return new Promise((resolve,reject)=>{
     let child:any;
     try{child=cp.spawn(node,[path.join(root,'nativeworker.js')],{cwd:root,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...require('process').env,NODE_OPTIONS:'',NODE_PATH:''}});}catch(e){resolve({status:'unsupported',message:'Nie można uruchomić PDFium: '+String(e)});return;}
