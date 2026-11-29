@@ -103,12 +103,12 @@ class PDFDirectPrint extends Plugin {
       await win.loadFile(html);check();await win.webContents.executeJavaScript(`Promise.all(Array.from(document.images,img=>new Promise((resolve,reject)=>{const ready=()=>img.naturalWidth>0?resolve(true):reject(new Error('Nie udało się wczytać obrazu wydruku.'));if(img.complete)ready();else{img.addEventListener('load',ready,{once:true});img.addEventListener('error',()=>reject(new Error('Nie udało się wczytać obrazu wydruku.')),{once:true});}}))).then(()=>true)`);check();
       const settings=printSettings(opts,plan);await verifyPrinter(win.webContents,settings.deviceName);check();
       const handoffMs=Date.now()-finalStart;
-      console.info('PDF Direct Print 0.4.2 — przygotowanie (ms)', {sheets:plan.sheets.length,dpi:opts.dpi,layoutMs,rasterMs,pdfRenderMs:metrics.renderMs,pixelConversionMs:metrics.pixelsMs,handoffMs,totalMs:Date.now()-started});
+      console.info('PDF Direct Print 0.4.3 — przygotowanie (ms)', {sheets:plan.sheets.length,dpi:opts.dpi,layoutMs,rasterMs,pdfRenderMs:metrics.renderMs,pixelConversionMs:metrics.pixelsMs,pixelReadbackMs:metrics.readbackMs,rowEncodingMs:metrics.rowEncodingMs,readbackCalls:metrics.readbackCalls,handoffMs,totalMs:Date.now()-started});
       job.submitted=true;job.progress.finish();job.progress=null;
       if(!settings.silent){win.show();win.focus();}
       const printStart=Date.now();
       const result=await new Promise<{success:boolean;reason?:string}>((resolve,reject)=>{const closed=()=>resolve({success:false,reason:'cancelled'});win.once('closed',closed);try{win.webContents.print(settings,(success,reason)=>resolve({success,reason}));}catch(e){reject(e);}});check();
-      console.info('PDF Direct Print 0.4.2 — odpowiedź systemu (ms)',{durationMs:Date.now()-printStart,success:result.success});
+      console.info('PDF Direct Print 0.4.3 — odpowiedź systemu (ms)',{durationMs:Date.now()-printStart,success:result.success});
       if(result.success){
         if(settings.deviceName){
           this.defaults.deviceName=settings.deviceName;

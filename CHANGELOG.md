@@ -1,12 +1,19 @@
 # Historia zmian
 
+## 0.4.3
+- Jeden odczyt Canvas na pas zamiast odczytów co 128 wierszy; zwolnienie canvas przed kodowaniem PNG.
+- Blokowe kopiowanie kolorowych wierszy RGBA i jednokanałowa skala szarości z dotychczasową formułą luminancji. Bezstratny PNG, filtr None, porcje do 256 wierszy; limit pasa 32 MiB i 600 DPI pozostają bez zmian.
+- Rozdzielono diagnostykę na pixelReadbackMs, rowEncodingMs i readbackCalls, zachowując pixelConversionMs jako sumę obu czasów.
+- Zachowano podgląd, układy, hasła, postęp, anulowanie i pojedyncze zadanie drukowania.
+- 43/43 testy zaliczone, kompilacja TypeScript strict i kontrola składni poprawne. Wymagany benchmark na Windowsie. Odczyt pełnego pasa może przejściowo zwiększyć zużycie RAM; kolorowe PNG mogą być większe.
+
 ## 0.4.2
 - Dynamiczna wysokość pasów do 2048 px, z limitem 32 MiB RGBA na pas. Usunięto dodatkowe kafelkowanie w ścieżce strumieniowej; jedna rasteryzacja na pozycję PDF w każdym pasie.
 - Większe porcje wierszy PNG i szybsza bezstratna kompresja zlib (poziom 1); zachowano rozdzielczość i uprawnienia PDF.
 - Ukrycie arkuszy wyłącznie w ekranowym widoku technicznego okna Electron, bez zmiany układu drukowanego.
 - Dodano pomiary czasów przygotowania i odpowiedzi systemu w konsoli Obsidiana; bez haseł, nazw plików ani drukarek.
 - Zachowano pasek postępu, anulowanie, obsługę haseł i istniejące ustawienia.
-- 39 testów zaliczonych, kompilacja TypeScript strict i kontrola składni poprawne. Wydajność i drukowanie w rzeczywistym Obsidianie wymagają sprawdzenia.
+- 39 testów zaliczonych, kompilacja TypeScript strict i kontrola składni poprawne. Użytkownik zmierzył 524 MB podczas przygotowania, 950 MB w szczycie i 62 s do okna zapisu dla 65-stronicowego PDF; okno zapisu zostało anulowane. Fizyczny wydruk nie został potwierdzony.
 
 ## 0.4.1
 - Strumieniowy zapis rastrów powyżej 16 mln pikseli do jednego PNG na stronę: pasy do 1024 px, kafle do 2048 px szerokości, kompresja RGB przez Node.js zlib, bez pełnego bufora arkusza lub PNG w pamięci.
