@@ -37,7 +37,9 @@ export async function renderSheet(pdf:PDFDocument,plan:PrintPlan,index:number,op
       // Integer pixel tile origins prevent gaps and repeated resampling between tiles.
       // Low resolution retains the original one-canvas rendering path.
       const tiled=!!band||w*h>16000000;
-      const stepX=tiled?TILE_SIZE:Math.max(1,x1-x0), stepY=tiled?TILE_SIZE:Math.max(1,y1-y0);
+      // A streamed band already bounds the canvas area. Render each intersecting
+      // placement once, instead of re-running PDF.js for every horizontal tile.
+      const stepX=band?x1-x0:tiled?TILE_SIZE:Math.max(1,x1-x0), stepY=band?y1-y0:tiled?TILE_SIZE:Math.max(1,y1-y0);
       ctx.save();
       try {
         ctx.beginPath();ctx.rect(c.x*ppm,c.y*ppm-offset,c.w*ppm,c.h*ppm);ctx.clip();
@@ -66,7 +68,7 @@ export function escapeHTML(s:string){return String(s).replace(/[&<>"']/g,ch=>({'
 export function makeHTML(name:string,plan:PrintPlan){
   const {width:w,height:h}=plan;
   return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'"><title>${escapeHTML(name)}</title><style>
-@page{size:${w}mm ${h}mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:white}.sheet{width:${w-.3}mm;height:${h-.3}mm;overflow:hidden;break-inside:avoid;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}.sheet img{display:block;width:100%;height:100%;object-fit:fill}@media screen{body{background:#ddd}.sheet{margin:12px auto;background:white;box-shadow:0 0 4px #777}}
+@page{size:${w}mm ${h}mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:white}.sheet{width:${w-.3}mm;height:${h-.3}mm;overflow:hidden;break-inside:avoid;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}.sheet img{display:block;width:100%;height:100%;object-fit:fill}@media screen{.sheet{display:none}body::before{content:"Dokument przygotowany do drukowania";display:block;padding:24px;font:16px sans-serif;color:#333}}
 </style></head><body>${plan.sheets.map((s,i)=>`<section class="sheet"><img src="page-${i+1}.png" alt="${escapeHTML(s.label)}"></section>`).join('')}</body></html>`;
 }
 export function canvasPNG(canvas:HTMLCanvasElement):Promise<Uint8Array>{return new Promise<Uint8Array>((resolve,reject)=>canvas.toBlob(blob=>{if(!blob)return reject(Error('Nie można utworzyć obrazu strony.'));blob.arrayBuffer().then(b=>resolve(Buffer.from(b)),reject);},'image/png'));}

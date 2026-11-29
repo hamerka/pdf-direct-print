@@ -1,12 +1,20 @@
 # Historia zmian
 
+## 0.4.2
+- Dynamiczna wysokość pasów do 2048 px, z limitem 32 MiB RGBA na pas. Usunięto dodatkowe kafelkowanie w ścieżce strumieniowej; jedna rasteryzacja na pozycję PDF w każdym pasie.
+- Większe porcje wierszy PNG i szybsza bezstratna kompresja zlib (poziom 1); zachowano rozdzielczość i uprawnienia PDF.
+- Ukrycie arkuszy wyłącznie w ekranowym widoku technicznego okna Electron, bez zmiany układu drukowanego.
+- Dodano pomiary czasów przygotowania i odpowiedzi systemu w konsoli Obsidiana; bez haseł, nazw plików ani drukarek.
+- Zachowano pasek postępu, anulowanie, obsługę haseł i istniejące ustawienia.
+- 39 testów zaliczonych, kompilacja TypeScript strict i kontrola składni poprawne. Wydajność i drukowanie w rzeczywistym Obsidianie wymagają sprawdzenia.
+
 ## 0.4.1
 - Strumieniowy zapis rastrów powyżej 16 mln pikseli do jednego PNG na stronę: pasy do 1024 px, kafle do 2048 px szerokości, kompresja RGB przez Node.js zlib, bez pełnego bufora arkusza lub PNG w pamięci.
 - Zachowano pełne wymiary 600 DPI i dotychczasowe układy oraz uprawnienia PDF.
 - Dodano okno postępu z numerem strony wydruku, procentem przygotowania i anulowaniem przed przekazaniem zadania systemowi.
 - Zwalnianie tymczasowych buforów i plików po zakończeniu, błędzie lub anulowaniu; wcześniejsze zwolnienie własnej sesji PDF.js, bez niszczenia sesji Obsidiana.
 - Zwalnianie zastępowanych podglądów i usunięcie wymuszania równoczesnego dekodowania wszystkich obrazów.
-- 35 testów zaliczonych (25 poprzednich i 10 nowych); kompilacja strict i kontrola składni poprawne. Nowy mechanizm wymaga sprawdzenia w rzeczywistym Obsidianie oraz pomiaru zużycia RAM.
+- 35 testów zaliczonych (25 poprzednich i 10 nowych); kompilacja strict i kontrola składni poprawne. Działanie potwierdzone w Obsidianie. Pomiar użytkownika na 65-stronicowym PDF: maks. 590 MB podczas przygotowania wobec 1143 MB w 0.4.0, chwilowy skok do 1018 MB przy oknie zapisu i czas 90 s wobec 28 s.
 - Bez dodatkowych zależności npm w czasie działania. Druk wektorowy i powiększenie podglądu pozostają na późniejsze wersje.
 
 ## 0.4.0

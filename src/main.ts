@@ -6,7 +6,7 @@ import {PrintOptions} from './modal';
 import {getBrowserWindow,printSettings,verifyPrinter} from './printers';
 import {makePlan} from './layout';
 import {makeHTML} from './render';
-import {writeSheetPNG,yieldToUI} from './png';
+import {writeSheetPNG,yieldToUI,rasterMetrics} from './png';
 import {PreparationProgress,cancelPreparation,renderPercent} from './progress';
 import type {PrintJob,PrintSettings,PDFFile,PDFView,LoadedPDF} from './types';
 interface PrintButton extends HTMLButtonElement {_pdfPrintView?:PDFView;}
@@ -72,6 +72,7 @@ class PDFDirectPrint extends Plugin {
     if(this.job||this.stopped){await destroyPDFTask(loaded?.task);return;}
     const job:PrintJob={cancelled:false,submitted:false,win:null,task:loaded?.task||null,borrowed:loaded?.borrowed||null,render:null,dir:null,progress:null};this.job=job;
     const check=()=>{if(job.cancelled||this.stopped)throw Error('Anulowano.');checkBorrowedPDF(job);};
+    const started=Date.now(),metrics=rasterMetrics();
     try{
       job.progress=new PreparationProgress(this.app,file.name,()=>{cancelPreparation(job);});job.progress.open();
       await yieldToUI();check();
@@ -84,13 +85,15 @@ class PDFDirectPrint extends Plugin {
       job.progress.update('Obliczanie układu stron…');
       const plan=await makePlan(pdf,opts,new Map(),check,yieldToUI);check();
       job.dir=await fs.mkdtemp(path.join(os.tmpdir(),'obsidian-pdf-print-'));check();
+      const layoutMs=Date.now()-started,rasterStart=Date.now();
       for(let i=0;i<plan.sheets.length;i++){
         check();const message=`Przygotowywanie strony wydruku ${i+1} z ${plan.sheets.length}…`;
         job.progress.update(message,renderPercent(i,plan.sheets.length));await yieldToUI();check();
         await writeSheetPNG(path.join(job.dir,`page-${i+1}.png`),pdf,plan,i,opts,job,check,
-          fraction=>job.progress?.update(message,renderPercent(i,plan.sheets.length,fraction)));
+          fraction=>job.progress?.update(message,renderPercent(i,plan.sheets.length,fraction)),metrics);
         check();
       }
+      const rasterMs=Date.now()-rasterStart,finalStart=Date.now();
       // No further PDF.js operations are needed; release an owned session before
       // Chromium begins decoding page images. Never destroy a borrowed session.
       await releasePDF(job);if(loaded){loaded.pdf=null;loaded.task=null;loaded.borrowed=null;}check();
@@ -99,9 +102,13 @@ class PDFDirectPrint extends Plugin {
       const win=new BrowserWindow({width:900,height:750,show:false,autoHideMenuBar:true,title:'PDF Direct Print',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});job.win=win;
       await win.loadFile(html);check();await win.webContents.executeJavaScript(`Promise.all(Array.from(document.images,img=>new Promise((resolve,reject)=>{const ready=()=>img.naturalWidth>0?resolve(true):reject(new Error('Nie udało się wczytać obrazu wydruku.'));if(img.complete)ready();else{img.addEventListener('load',ready,{once:true});img.addEventListener('error',()=>reject(new Error('Nie udało się wczytać obrazu wydruku.')),{once:true});}}))).then(()=>true)`);check();
       const settings=printSettings(opts,plan);await verifyPrinter(win.webContents,settings.deviceName);check();
+      const handoffMs=Date.now()-finalStart;
+      console.info('PDF Direct Print 0.4.2 — przygotowanie (ms)', {sheets:plan.sheets.length,dpi:opts.dpi,layoutMs,rasterMs,pdfRenderMs:metrics.renderMs,pixelConversionMs:metrics.pixelsMs,handoffMs,totalMs:Date.now()-started});
       job.submitted=true;job.progress.finish();job.progress=null;
       if(!settings.silent){win.show();win.focus();}
+      const printStart=Date.now();
       const result=await new Promise<{success:boolean;reason?:string}>((resolve,reject)=>{const closed=()=>resolve({success:false,reason:'cancelled'});win.once('closed',closed);try{win.webContents.print(settings,(success,reason)=>resolve({success,reason}));}catch(e){reject(e);}});check();
+      console.info('PDF Direct Print 0.4.2 — odpowiedź systemu (ms)',{durationMs:Date.now()-printStart,success:result.success});
       if(result.success){
         if(settings.deviceName){
           this.defaults.deviceName=settings.deviceName;

@@ -2,9 +2,9 @@
 
 Wtyczka desktopowa do Obsidiana umożliwiająca drukowanie otwartego pliku PDF bez uruchamiania Adobe Acrobat, Edge ani innych zewnętrznych przeglądarek PDF.
 
-**Wersja:** 0.4.1 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
+**Wersja:** 0.4.2 · **Platforma docelowa:** Windows 10/11 · **Język interfejsu:** polski
 
-**Status:** działanie wersji 0.4.0 w desktopowym Obsidianie na Windowsie zostało potwierdzone przez użytkownika. Wersja 0.4.1 rozwija ten kod o strumieniowe renderowanie, pasek postępu i anulowanie. Przeszła kompilację oraz 35 testów; nowy mechanizm wymaga jeszcze weryfikacji w rzeczywistym Obsidianie.
+**Status:** działanie wersji 0.4.0 i 0.4.1 w desktopowym Obsidianie na Windowsie zostało potwierdzone przez użytkownika. Wersja 0.4.2 poprawia kompromis między pamięcią a czasem przygotowania wydruku; przechodzi testy automatyczne, lecz wymaga ponownego pomiaru na Windowsie.
 
 ## Funkcje
 
@@ -47,16 +47,32 @@ Raster wyjściowy jest generowany w wybranym DPI, bez wcześniejszego cichego og
 | A3 | 7016 × 9921 px |
 | Letter | 5100 × 6600 px |
 
-Przy rastrach przekraczających 16 mln pikseli wtyczka renderuje arkusz poziomymi pasami o wysokości maksymalnie 1024 px. Każdy pas jest składany z kafli o szerokości maksymalnie 2048 px. Wiersze RGB (lub skala szarości) są kompresowane strumieniowo przez wbudowany moduł Node.js `zlib` i zapisywane w jednym pliku PNG na stronę wydruku. Nie powstaje pełny canvas arkusza ani pełny bufor zakodowanego PNG w pamięci. Przy mniejszych rastrach pozostaje dotychczasowa ścieżka Canvas. Podgląd pozostaje niskorozdzielczy.
+Przy rastrach przekraczających 16 mln pikseli wtyczka renderuje arkusz poziomymi pasami o dynamicznej wysokości: maksymalnie 2048 px i 32 MiB RGBA na pas. W wersji 0.4.2 każda pozycja PDF przecinająca pas jest renderowana raz, bez dodatkowego kafelkowania poziomego. Tymczasowy canvas pozycji ma nie więcej niż rozmiar pasa. Wiersze RGB są zapisywane do PNG strumieniowo, w większych porcjach (128 wierszy) i z szybszą bezstratną kompresją zlib (poziom 1 zamiast 3). Rozdzielczość i piksele nie są celowo obniżane; pliki tymczasowe mogą być większe. Podgląd i mniejsze rastry zachowują dotychczasową ścieżkę.
 
-Teoretyczny rozmiar głównego bufora RGBA w 600 DPI (nie całkowita pamięć procesu):
+Teoretyczne rozmiary głównego bufora RGBA i liczba wywołań PDF.js dla pojedynczej pozycji zajmującej pełny arkusz (600 DPI, orientacja pionowa):
 
-| Papier | Pełny arkusz (0.4.0) | Jeden pas (0.4.1) |
-|---|---:|---:|
-| A4 pionowo | ok. 133 MiB | ok. 19 MiB |
-| A3 pionowo | ok. 266 MiB | ok. 27 MiB |
+| Papier | Pełny arkusz 0.4.0 | Pas 0.4.1 | Pas 0.4.2 | Wywołania 0.4.1 → 0.4.2 |
+|---|---:|---:|---:|---:|
+| A4 | ok. 133 MiB | ok. 19 MiB | do 32 MiB | 21 → 5 |
+| A3 | ok. 266 MiB | ok. 27 MiB | do 32 MiB | 40 → 9 |
 
-Dodatkowa pamięć jest używana przez kafle, odczyt pikseli, PDF.js, kompresję, Chromium i sterownik. Zwłaszcza Chromium może dekodować wiele stron podczas wydruku. Nie jest to gwarancja stałego zużycia RAM ani wynik pomiaru RSS. Renderowanie pasami może wymagać większej liczby wywołań PDF.js i wydłużyć przygotowywanie niektórych dokumentów. Przy problemach z bardzo dużymi plikami nadal można wybrać niższe DPI lub mniejszy zakres stron.
+W czasie renderowania może istnieć równocześnie pas i tymczasowy canvas (do ok. 64 MiB łącznie), poza buforami odczytu pikseli, PDF.js, zlib, Chromium i sterownika. Nie jest to limit całkowitego RAM procesu. Wersja 0.4.2 świadomie zwiększa główny bufor względem 0.4.1, aby zmniejszyć liczbę powtórzeń renderowania.
+
+## Pomiary wydajności
+
+Test użytkownika na Windowsie: PDF 65 stron z tekstem i grafikami. Czas mierzono do pojawienia się okna zapisu pliku. Wyniki są pojedynczym pomiarem; fizyczny wydruk 600 DPI nie został oddzielnie zweryfikowany.
+
+| Parametr | 0.4.0 | 0.4.1 | 0.4.2 |
+|---|---:|---:|---|
+| RAM przed drukowaniem | 251 MB | 226 MB | do pomiaru |
+| Maks. RAM przygotowania | 1143 MB | 590 MB | do pomiaru |
+| RAM w szczycie z oknem zapisu | 1143 MB | 1018 MB | do pomiaru |
+| Czas do okna zapisu | 28 s | 90 s | do pomiaru |
+
+W 0.4.1 maksymalna pamięć podczas przygotowania spadła o 48,4%, lecz czas wzrósł ponad trzykrotnie. W 0.4.2 ekran technicznego okna Electron nie rysuje wszystkich arkuszy w trybie ekranowym (CSS `@media screen`); arkusze pozostają w dokumencie do drukowania. Wciąż czekamy na wczytanie wszystkich obrazów przed drukiem. Chromium i sterownik mogą dekodować wiele stron przy tworzeniu wydruku, więc usunięcie końcowego skoku RAM nie jest gwarantowane. Nie dzielimy wydruku na osobne zadania, aby zachować kolejność, kopie i dupleks.
+
+W konsoli Obsidiana (`Ctrl+Shift+I`, Console) wpisy `PDF Direct Print 0.4.2` pokazują czasy w ms: `layoutMs` (od rozpoczęcia przygotowania, także odczyt i plan), `rasterMs` (renderowanie i zapis rastrów), `pdfRenderMs` (część obejmująca kompozycję PDF), `pixelConversionMs` (odczyt i konwersja pikseli w ścieżce strumieniowej), `handoffMs` (zwolnienie sesji, HTML i ładowanie obrazów), `totalMs` (do przekazania do Electron). Drugi wpis mierzy czas do odpowiedzi systemu, obejmujący ewentualne oczekiwanie na użytkownika. Czasy częściowe nie są niezależnymi benchmarkami; nie należy ich dodawać do `rasterMs`. W logu nie zapisujemy nazw plików, drukarek ani haseł. Rzeczywisty RAM całej grupy procesów Obsidiana należy mierzyć w Menedżerze zadań.
+
 
 DPI określa rozdzielczość rasteryzacji wtyczki, a nie gwarantowaną fizyczną rozdzielczość drukarki. Końcowy wydruk zależy od sterownika, sprzętu, źródłowej jakości PDF i ustawień systemowych.
 
@@ -66,7 +82,7 @@ Po naciśnięciu przycisku drukowania pojawia się okno przygotowywania wydruku.
 
 Przycisk **Anuluj**, zamknięcie okna lub Escape przerywa przygotowanie przed przekazaniem zadania do Electron. Aktywne renderowanie PDF.js jest anulowane, kolejne strony nie są przygotowywane, a bufory i pliki tymczasowe są zwalniane w normalnym przebiegu obsługi anulowania. Operacje odczytu lub zapisu już rozpoczęte mogą wymagać zakończenia, zanim sprzątanie się zakończy. Nie można anulować zadania z tego okna po przekazaniu go systemowi — należy użyć kolejki drukowania Windows lub okna systemowego. Anulowanie nie zmienia ostatniej zapamiętanej drukarki.
 
-Wtyczka zwalnia własną sesję PDF.js po przygotowaniu rastrów, zanim Chromium rozpocznie drukowanie. Sesji należących do Obsidiana nie niszczy. Zastępowane i zamykane podglądy zwalniają swoje canvasy. Nie wymuszamy jednoczesnego dekodowania wszystkich obrazów przez Chromium.
+Wtyczka zwalnia własną sesję PDF.js po przygotowaniu rastrów, zanim Chromium rozpocznie drukowanie. Sesji należących do Obsidiana nie niszczy. Zastępowane i zamykane podglądy zwalniają swoje canvasy. Wczytanie obrazów jest sprawdzane przed przekazaniem zadania do Electron; techniczne okno nie rysuje stron w trybie ekranowym.
 
 ## Struktura projektu
 
@@ -133,12 +149,12 @@ npm run check
 npm test
 ```
 
-Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji, obsługę żądań hasła, anulowanie, przekazanie sesji PDF, ponowne wykorzystanie sesji z Obsidiana bez ponownego hasła, jej własność i uprawnienia wydruku. Wersja 0.4.1 przechodzi 35 testów (25 dotychczasowych i 10 nowych). Nowe testy weryfikują m.in. rzeczywisty strumień PNG (sumy CRC, dekompresję i dane pikseli z symulowanego Canvas), wymiary A4, liczbę wierszy A3 w 600 DPI, ograniczenie wielkości buforów, geometrię pasów, anulowanie, sprzątanie po błędzie i cykl życia sesji. API Obsidiana, PDF.js, Electron i Canvas są symulowane; testy nie zastępują fizycznego wydruku ani pomiaru pamięci rzeczywistej aplikacji.
+Testy obejmują wymiary rastra, kafle, podgląd, wybór stron, układy, dupleks, wybór kolejki i odczyt zapisanych preferencji, obsługę żądań hasła, anulowanie, przekazanie sesji PDF, ponowne wykorzystanie sesji z Obsidiana bez ponownego hasła, jej własność i uprawnienia wydruku. Wersja 0.4.2 przechodzi 39 testów (35 dotychczasowych, dostosowanych do nowego limitu pasów, i 4 nowe). Nowe testy weryfikują m.in. rzeczywisty strumień PNG (sumy CRC, dekompresję i dane pikseli z symulowanego Canvas), wymiary A4, liczbę wierszy A3 w 600 DPI, ograniczenie wielkości buforów, geometrię pasów, anulowanie, sprzątanie po błędzie i cykl życia sesji. API Obsidiana, PDF.js, Electron i Canvas są symulowane; testy nie zastępują fizycznego wydruku ani pomiaru pamięci rzeczywistej aplikacji.
 
 ## Ograniczenia i kompatybilność
 
 - Działanie wersji 0.4.0 po migracji na TypeScript zostało potwierdzone przez użytkownika w rzeczywistym Obsidianie na Windowsie. Wersje 0.3.2–0.3.4 przeszły kontrolę składni i testy jednostkowe. Wersja 0.4.0 przeszła kompilację TypeScript i 25 testów symulacyjnych (23 dotychczasowe i 2 nowe testy pakietu). Porównanie 108 konfiguracji układu wydruku z wersją 0.3.4 dało identyczne wyniki. Obsługa haseł i wykorzystanie odblokowanego dokumentu bez ponownego wpisywania hasła zostały wcześniej potwierdzone w wersji 0.3.4. Fizyczny wydruk w 600 DPI nie został oddzielnie zweryfikowany.
-- Wersja 0.4.1 przeszła kompilację TypeScript w trybie strict, kontrolę składni i 35 testów. Działanie nowego mechanizmu na Windowsie oraz rzeczywiste zużycie RAM wymagają jeszcze weryfikacji.
+- Wersja 0.4.1 przeszła 35 testów, a użytkownik potwierdził działanie i wykonał pomiar wydajności na 65-stronicowym PDF. Wersja 0.4.2 przeszła 39 testów, kompilację strict i kontrolę składni; jej wydajność, fizyczny wydruk oraz zachowanie mechanizmu drukowania Electron wymagają sprawdzenia na Windowsie.
 - Obsługa PDF zabezpieczonych hasłem zależy od mechanizmów szyfrowania dostępnych w PDF.js; wymagane jest poprawne hasło, jeśli dokument go wymaga.
 - Druk jest rastrowy, a nie wektorowy. Sterownik może zmieniać skalę i marginesy.
 - Automatyczny dupleks wymaga obsługi przez drukarkę i sterownik. Ręczny dupleks nie jest automatyzowany przez wtyczkę.

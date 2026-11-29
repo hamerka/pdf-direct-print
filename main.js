@@ -275,6 +275,7 @@ class PDFDirectPrint extends platform_1.Plugin {
         this.job = job;
         const check = () => { if (job.cancelled || this.stopped)
             throw Error('Anulowano.'); (0, pdf_1.checkBorrowedPDF)(job); };
+        const started = Date.now(), metrics = (0, png_1.rasterMetrics)();
         try {
             job.progress = new progress_1.PreparationProgress(this.app, file.name, () => { (0, progress_1.cancelPreparation)(job); });
             job.progress.open();
@@ -296,15 +297,17 @@ class PDFDirectPrint extends platform_1.Plugin {
             check();
             job.dir = await platform_1.fs.mkdtemp(platform_1.path.join(platform_1.os.tmpdir(), 'obsidian-pdf-print-'));
             check();
+            const layoutMs = Date.now() - started, rasterStart = Date.now();
             for (let i = 0; i < plan.sheets.length; i++) {
                 check();
                 const message = `Przygotowywanie strony wydruku ${i + 1} z ${plan.sheets.length}…`;
                 job.progress.update(message, (0, progress_1.renderPercent)(i, plan.sheets.length));
                 await (0, png_1.yieldToUI)();
                 check();
-                await (0, png_1.writeSheetPNG)(platform_1.path.join(job.dir, `page-${i + 1}.png`), pdf, plan, i, opts, job, check, fraction => job.progress?.update(message, (0, progress_1.renderPercent)(i, plan.sheets.length, fraction)));
+                await (0, png_1.writeSheetPNG)(platform_1.path.join(job.dir, `page-${i + 1}.png`), pdf, plan, i, opts, job, check, fraction => job.progress?.update(message, (0, progress_1.renderPercent)(i, plan.sheets.length, fraction)), metrics);
                 check();
             }
+            const rasterMs = Date.now() - rasterStart, finalStart = Date.now();
             // No further PDF.js operations are needed; release an owned session before
             // Chromium begins decoding page images. Never destroy a borrowed session.
             await (0, pdf_1.releasePDF)(job);
@@ -329,6 +332,8 @@ class PDFDirectPrint extends platform_1.Plugin {
             const settings = (0, printers_1.printSettings)(opts, plan);
             await (0, printers_1.verifyPrinter)(win.webContents, settings.deviceName);
             check();
+            const handoffMs = Date.now() - finalStart;
+            console.info('PDF Direct Print 0.4.2 — przygotowanie (ms)', { sheets: plan.sheets.length, dpi: opts.dpi, layoutMs, rasterMs, pdfRenderMs: metrics.renderMs, pixelConversionMs: metrics.pixelsMs, handoffMs, totalMs: Date.now() - started });
             job.submitted = true;
             job.progress.finish();
             job.progress = null;
@@ -336,6 +341,7 @@ class PDFDirectPrint extends platform_1.Plugin {
                 win.show();
                 win.focus();
             }
+            const printStart = Date.now();
             const result = await new Promise((resolve, reject) => { const closed = () => resolve({ success: false, reason: 'cancelled' }); win.once('closed', closed); try {
                 win.webContents.print(settings, (success, reason) => resolve({ success, reason }));
             }
@@ -343,6 +349,7 @@ class PDFDirectPrint extends platform_1.Plugin {
                 reject(e);
             } });
             check();
+            console.info('PDF Direct Print 0.4.2 — odpowiedź systemu (ms)', { durationMs: Date.now() - printStart, success: result.success });
             if (result.success) {
                 if (settings.deviceName) {
                     this.defaults.deviceName = settings.deviceName;
@@ -1060,7 +1067,8 @@ exports.os = require('os');
 "./png": function(module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.yieldToUI = exports.STREAM_THRESHOLD = exports.BAND_HEIGHT = void 0;
+exports.yieldToUI = exports.STREAM_THRESHOLD = exports.rasterMetrics = exports.MAX_BAND_HEIGHT = exports.MAX_BAND_BYTES = void 0;
+exports.bandHeight = bandHeight;
 exports.pngChunk = pngChunk;
 exports.pngHeader = pngHeader;
 exports.rgbRows = rgbRows;
@@ -1071,9 +1079,18 @@ const platform_1 = require("./platform");
 // The high-resolution path never allocates a full-sheet canvas or PNG buffer.
 // Only one horizontal band is rendered at a time; Node streams compress and
 // write its scanlines with backpressure. The preview keeps its original path.
-exports.BAND_HEIGHT = 1024;
+exports.MAX_BAND_BYTES = 32 * 1024 * 1024;
+exports.MAX_BAND_HEIGHT = 2048;
+// Bound the RGBA size of both the band and each temporary placement canvas.
+function bandHeight(width) {
+    if (!Number.isSafeInteger(width) || width < 1 || width * 4 > exports.MAX_BAND_BYTES)
+        throw Error('Nieprawidłowa szerokość pasa.');
+    return Math.min(exports.MAX_BAND_HEIGHT, Math.floor(exports.MAX_BAND_BYTES / (width * 4)));
+}
+const rasterMetrics = () => ({ renderMs: 0, pixelsMs: 0 });
+exports.rasterMetrics = rasterMetrics;
 exports.STREAM_THRESHOLD = 16_000_000;
-const ROW_BATCH = 32;
+const ROW_BATCH = 128;
 const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
     let c = i;
     for (let j = 0; j < 8; j++)
@@ -1131,14 +1148,17 @@ function rgbRows(rgba, width, rows, grayscale = false) {
 }
 const yieldToUI = () => new Promise(resolve => setTimeout(resolve, 0));
 exports.yieldToUI = yieldToUI;
-async function* sheetRows(pdf, plan, index, opts, owner, check, report) {
+async function* sheetRows(pdf, plan, index, opts, owner, check, report, metrics) {
     const ppm = opts.dpi / 25.4, { w, h } = (0, render_1.rasterDimensions)(plan.width, plan.height, ppm);
-    const pages = new Set(), borrowed = !!owner.borrowed;
+    const pages = new Set(), borrowed = !!owner.borrowed, step = bandHeight(w);
     try {
-        for (let y = 0; y < h; y += exports.BAND_HEIGHT) {
+        for (let y = 0; y < h; y += step) {
             check();
-            const height = Math.min(exports.BAND_HEIGHT, h - y);
+            const height = Math.min(step, h - y);
+            const start = Date.now();
             const canvas = await (0, render_1.renderSheet)(pdf, plan, index, opts, ppm, owner, check, { y, height, pages });
+            if (metrics)
+                metrics.renderMs += Date.now() - start;
             try {
                 const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
                 if (!ctx)
@@ -1146,7 +1166,11 @@ async function* sheetRows(pdf, plan, index, opts, owner, check, report) {
                 for (let row = 0; row < height; row += ROW_BATCH) {
                     check();
                     const count = Math.min(ROW_BATCH, height - row);
-                    yield rgbRows(ctx.getImageData(0, row, w, count).data, w, count, !opts.color);
+                    const start = Date.now();
+                    const bytes = rgbRows(ctx.getImageData(0, row, w, count).data, w, count, !opts.color);
+                    if (metrics)
+                        metrics.pixelsMs += Date.now() - start;
+                    yield bytes;
                 }
             }
             finally {
@@ -1168,11 +1192,14 @@ async function* sheetRows(pdf, plan, index, opts, owner, check, report) {
         pages.clear();
     }
 }
-async function writeSheetPNG(file, pdf, plan, index, opts, owner, check, report) {
+async function writeSheetPNG(file, pdf, plan, index, opts, owner, check, report, metrics) {
     const ppm = opts.dpi / 25.4, { w, h } = (0, render_1.rasterDimensions)(plan.width, plan.height, ppm);
     check();
     if (w * h <= exports.STREAM_THRESHOLD) {
+        const start = Date.now();
         const canvas = await (0, render_1.renderSheet)(pdf, plan, index, opts, ppm, owner, check);
+        if (metrics)
+            metrics.renderMs += Date.now() - start;
         try {
             check();
             const bytes = await (0, render_1.canvasPNG)(canvas);
@@ -1191,9 +1218,9 @@ async function writeSheetPNG(file, pdf, plan, index, opts, owner, check, report)
     const { pipeline } = require('stream/promises');
     const { createDeflate } = require('zlib');
     const { createWriteStream } = require('fs');
-    const rows = sheetRows(pdf, plan, index, opts, owner, check, report);
+    const rows = sheetRows(pdf, plan, index, opts, owner, check, report, metrics);
     try {
-        await pipeline(Readable.from(rows, { objectMode: false, highWaterMark: 64 * 1024 }), createDeflate({ level: 3 }), async function* (source) {
+        await pipeline(Readable.from(rows, { objectMode: false, highWaterMark: 64 * 1024 }), createDeflate({ level: 1 }), async function* (source) {
             for (const part of pngHeader(w, h, ppm)) {
                 check();
                 yield part;
@@ -1414,7 +1441,9 @@ async function renderSheet(pdf, plan, index, opts, pixelsPerMM, owner, check = (
                 // Integer pixel tile origins prevent gaps and repeated resampling between tiles.
                 // Low resolution retains the original one-canvas rendering path.
                 const tiled = !!band || w * h > 16000000;
-                const stepX = tiled ? settings_1.TILE_SIZE : Math.max(1, x1 - x0), stepY = tiled ? settings_1.TILE_SIZE : Math.max(1, y1 - y0);
+                // A streamed band already bounds the canvas area. Render each intersecting
+                // placement once, instead of re-running PDF.js for every horizontal tile.
+                const stepX = band ? x1 - x0 : tiled ? settings_1.TILE_SIZE : Math.max(1, x1 - x0), stepY = band ? y1 - y0 : tiled ? settings_1.TILE_SIZE : Math.max(1, y1 - y0);
                 ctx.save();
                 try {
                     ctx.beginPath();
@@ -1489,7 +1518,7 @@ function escapeHTML(s) { return String(s).replace(/[&<>"']/g, ch => ({ '&': '&am
 function makeHTML(name, plan) {
     const { width: w, height: h } = plan;
     return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'"><title>${escapeHTML(name)}</title><style>
-@page{size:${w}mm ${h}mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:white}.sheet{width:${w - .3}mm;height:${h - .3}mm;overflow:hidden;break-inside:avoid;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}.sheet img{display:block;width:100%;height:100%;object-fit:fill}@media screen{body{background:#ddd}.sheet{margin:12px auto;background:white;box-shadow:0 0 4px #777}}
+@page{size:${w}mm ${h}mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;background:white}.sheet{width:${w - .3}mm;height:${h - .3}mm;overflow:hidden;break-inside:avoid;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}.sheet img{display:block;width:100%;height:100%;object-fit:fill}@media screen{.sheet{display:none}body::before{content:"Dokument przygotowany do drukowania";display:block;padding:24px;font:16px sans-serif;color:#333}}
 </style></head><body>${plan.sheets.map((s, i) => `<section class="sheet"><img src="page-${i + 1}.png" alt="${escapeHTML(s.label)}"></section>`).join('')}</body></html>`;
 }
 function canvasPNG(canvas) { return new Promise((resolve, reject) => canvas.toBlob(blob => { if (!blob)

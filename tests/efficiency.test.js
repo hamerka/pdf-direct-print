@@ -50,7 +50,7 @@ test('streamed PNG has valid CRC, full A4 dimensions at 600 DPI, correct pixels 
  try{await api.writeSheetPNG(file,pdf,plan,0,o,{},()=>{},f=>progress.push(f));const p=parsePNG(fs.readFileSync(file));
   assert.equal(p.w,4961);assert.equal(p.h,7016);assert.equal(p.ppm,23622);const stride=p.w*3+1;
   assert.equal(p.raw.length,stride*p.h);for(const row of [0,1023,1024,p.h-1]){assert.deepEqual(Array.from(p.raw.subarray(row*stride,row*stride+7)),[1,10,20,30,0,0,0]);}
-  assert.ok(s.allocations.every(([w,h])=>w<=4961&&h<=1024));assert.ok(s.transforms.length>1);assert.ok(s.transforms.every(t=>t.w<=2048&&t.h<=1024));
+  assert.ok(s.allocations.every(([w,h])=>w<=4961&&h<=api.bandHeight(4961)));assert.equal(s.transforms.length,Math.ceil(7016/api.bandHeight(4961)));assert.ok(s.transforms.every(t=>t.w<=4961&&t.h<=api.bandHeight(4961)));
   assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));assert.equal(s.counts().cleanups,1);assert.equal(progress.at(-1),1);assert.ok(progress.every((p,i)=>i===0||p>progress[i-1]));
  }finally{await fs.promises.rm(dir,{recursive:true,force:true});}
 });
@@ -86,7 +86,7 @@ test('A3 at 600 DPI streams exactly all scanlines with bounded canvas allocation
  for await(const batch of api.sheetRows(pdf,plan,0,o,{},()=>{},f=>progress.push(f))){
   assert.equal(batch.length%stride,0);assert.deepEqual(Array.from(batch.subarray(0,7)),[1,19,19,19,0,0,0]);rows+=batch.length/stride;
  }
- assert.equal(rows,h);assert.equal(progress.at(-1),1);assert.equal(Math.max(...s.allocations.map(([w,h])=>w*h)),7016*1024);assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));
+ assert.equal(rows,h);assert.equal(progress.at(-1),1);assert.equal(Math.max(...s.allocations.map(([w,h])=>w*h)),7016*api.bandHeight(7016));assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));
 });
 test('band placement transforms maintain global image coordinates at strip boundaries',async()=>{
  const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,dpi:600,margin:0,sizing:'fit'};const plan=await api.makePlan(pdf,o,new Map()),ppm=600/25.4;
@@ -94,4 +94,34 @@ test('band placement transforms maintain global image coordinates at strip bound
  const a=await api.renderSheet(pdf,plan,0,o,ppm,{},()=>{},{y:0,height:1024,pages});a.width=a.height=0;const before=s.transforms.length;
  const b=await api.renderSheet(pdf,plan,0,o,ppm,{},()=>{},{y:1024,height:1024,pages});b.width=b.height=0;
  assert.ok(before>0&&s.transforms.length>before);assert.equal(s.transforms[0].transform[5],p.y*ppm);assert.equal(s.transforms[before].transform[5],p.y*ppm-1024);assert.equal(s.transforms[0].transform[4],s.transforms[before].transform[4]);
+});
+test('adaptive bands stay within 32 MiB for every supported paper and orientation',()=>{
+ const {api}=setup();for(const [w,h] of Object.values(api.PAPERS))for(const [x,y] of [[w,h],[h,w]]){
+  const dims=api.rasterDimensions(x,y,600/25.4),step=api.bandHeight(dims.w);
+  assert.ok(step>0&&step<=2048);assert.ok(dims.w*step*4<=32*1024*1024);
+  const oldCalls=Math.ceil(dims.w/2048)*Math.ceil(dims.h/1024);
+  assert.ok(Math.ceil(dims.h/step)<oldCalls);
+ }
+ assert.throws(()=>api.bandHeight(0));assert.throws(()=>api.bandHeight(NaN));
+});
+test('multiple-page layout renders each intersecting placement once per band',async()=>{
+ const s=setup(),{api,pdf}=s,o={...api.DEFAULTS,dpi:600,mode:'multiple',nup:4,border:true,margin:0};
+ pdf.numPages=4;const plan=await api.makePlan(pdf,o,new Map()),ppm=600/25.4,{w,h}=api.rasterDimensions(plan.width,plan.height,ppm),step=api.bandHeight(w);
+ const pages=new Set();let expected=0;
+ for(let y=0;y<h;y+=step){const height=Math.min(step,h-y);
+  for(const p of plan.sheets[0].items){const top=Math.max(p.y,p.clip.y),bottom=Math.min(p.y+p.h,p.clip.y+p.clip.h);if(Math.min(y+height,Math.ceil(bottom*ppm))>Math.max(y,Math.floor(top*ppm)))expected++;}
+  const canvas=await api.renderSheet(pdf,plan,0,o,ppm,{},()=>{},{y,height,pages});canvas.width=canvas.height=0;
+ }
+ assert.equal(s.transforms.length,expected);assert.ok(s.allocations.every(([w,h])=>w*h*4<=api.MAX_BAND_BYTES));
+ assert.ok(s.canvases.every(c=>c.width===0&&c.height===0));
+});
+test('screen-only placeholder does not remove sheets from print media or change page geometry',async()=>{
+ const {api,pdf}=setup(),o={...api.DEFAULTS};pdf.numPages=3;const plan=await api.makePlan(pdf,o,new Map());const html=api.makeHTML('x < y',plan);
+ assert.match(html,/@media screen\{\.sheet\{display:none\}/);assert.match(html,/@page\{size:210mm 297mm;margin:0\}/);
+ assert.equal((html.match(/<section class="sheet">/g)||[]).length,3);assert.match(html,/page-3\.png/);assert.match(html,/x &lt; y/);
+});
+test('raster metrics collect nonnegative phase times without changing streamed scanlines',async()=>{
+ const {api,pdf}=setup(),o={...api.DEFAULTS,dpi:600},plan=await api.makePlan(pdf,o,new Map());const metrics=api.rasterMetrics();
+ const generator=api.sheetRows(pdf,plan,0,o,{},()=>{},()=>{},metrics);const first=await generator.next();assert.equal(first.done,false);assert.ok(first.value.length>0);await generator.return();
+ assert.ok(Number.isFinite(metrics.renderMs)&&metrics.renderMs>=0);assert.ok(Number.isFinite(metrics.pixelsMs)&&metrics.pixelsMs>=0);
 });

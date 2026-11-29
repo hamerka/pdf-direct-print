@@ -5,9 +5,17 @@ import type {PDFDocument,PDFPage,PrintPlan,PrintSettings,PDFSession,Check} from 
 // The high-resolution path never allocates a full-sheet canvas or PNG buffer.
 // Only one horizontal band is rendered at a time; Node streams compress and
 // write its scanlines with backpressure. The preview keeps its original path.
-export const BAND_HEIGHT=1024;
+export const MAX_BAND_BYTES=32*1024*1024;
+export const MAX_BAND_HEIGHT=2048;
+// Bound the RGBA size of both the band and each temporary placement canvas.
+export function bandHeight(width:number):number {
+  if(!Number.isSafeInteger(width)||width<1||width*4>MAX_BAND_BYTES)throw Error('Nieprawidłowa szerokość pasa.');
+  return Math.min(MAX_BAND_HEIGHT,Math.floor(MAX_BAND_BYTES/(width*4)));
+}
+export interface RasterMetrics {renderMs:number; pixelsMs:number;}
+export const rasterMetrics=():RasterMetrics=>({renderMs:0,pixelsMs:0});
 export const STREAM_THRESHOLD=16_000_000;
-const ROW_BATCH=32;
+const ROW_BATCH=128;
 const crcTable=Uint32Array.from({length:256},(_,i)=>{
   let c=i;for(let j=0;j<8;j++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);return c>>>0;
 });
@@ -43,37 +51,42 @@ export function rgbRows(rgba:Uint8ClampedArray,width:number,rows:number,grayscal
   return out;
 }
 export const yieldToUI=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
-export async function* sheetRows(pdf:PDFDocument,plan:PrintPlan,index:number,opts:PrintSettings,owner:PDFSession,check:Check,report:(fraction:number)=>void):AsyncGenerator<Uint8Array> {
+export async function* sheetRows(pdf:PDFDocument,plan:PrintPlan,index:number,opts:PrintSettings,owner:PDFSession,check:Check,report:(fraction:number)=>void,metrics?:RasterMetrics):AsyncGenerator<Uint8Array> {
   const ppm=opts.dpi/25.4,{w,h}=rasterDimensions(plan.width,plan.height,ppm);
-  const pages=new Set<PDFPage>(),borrowed=!!owner.borrowed;
+  const pages=new Set<PDFPage>(),borrowed=!!owner.borrowed,step=bandHeight(w);
   try{
-    for(let y=0;y<h;y+=BAND_HEIGHT){
-      check();const height=Math.min(BAND_HEIGHT,h-y);
+    for(let y=0;y<h;y+=step){
+      check();const height=Math.min(step,h-y);
+      const start=Date.now();
       const canvas=await renderSheet(pdf,plan,index,opts,ppm,owner,check,{y,height,pages});
+      if(metrics)metrics.renderMs+=Date.now()-start;
       try{
         const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});if(!ctx)throw Error('Brak kontekstu Canvas.');
         for(let row=0;row<height;row+=ROW_BATCH){
           check();const count=Math.min(ROW_BATCH,height-row);
-          yield rgbRows(ctx.getImageData(0,row,w,count).data,w,count,!opts.color);
+          const start=Date.now();const bytes=rgbRows(ctx.getImageData(0,row,w,count).data,w,count,!opts.color);
+          if(metrics)metrics.pixelsMs+=Date.now()-start;
+          yield bytes;
         }
       }finally{canvas.width=0;canvas.height=0;}
       check();report((y+height)/h);await yieldToUI();
     }
   }finally{if(!borrowed)for(const page of pages)try{page.cleanup();}catch(_){}pages.clear();}
 }
-export async function writeSheetPNG(file:string,pdf:PDFDocument,plan:PrintPlan,index:number,opts:PrintSettings,owner:PDFSession,check:Check,report:(fraction:number)=>void){
+export async function writeSheetPNG(file:string,pdf:PDFDocument,plan:PrintPlan,index:number,opts:PrintSettings,owner:PDFSession,check:Check,report:(fraction:number)=>void,metrics?:RasterMetrics){
   const ppm=opts.dpi/25.4,{w,h}=rasterDimensions(plan.width,plan.height,ppm);
   check();
   if(w*h<=STREAM_THRESHOLD){
-    const canvas=await renderSheet(pdf,plan,index,opts,ppm,owner,check);
+    const start=Date.now();const canvas=await renderSheet(pdf,plan,index,opts,ppm,owner,check);
+    if(metrics)metrics.renderMs+=Date.now()-start;
     try{check();const bytes=await canvasPNG(canvas);check();await fs.writeFile(file,bytes);check();}finally{canvas.width=0;canvas.height=0;}
     report(1);return;
   }
   const {Readable}=require('stream');const {pipeline}=require('stream/promises');
   const {createDeflate}=require('zlib');const {createWriteStream}=require('fs');
-  const rows=sheetRows(pdf,plan,index,opts,owner,check,report);
+  const rows=sheetRows(pdf,plan,index,opts,owner,check,report,metrics);
   try{
-    await pipeline(Readable.from(rows,{objectMode:false,highWaterMark:64*1024}),createDeflate({level:3}),
+    await pipeline(Readable.from(rows,{objectMode:false,highWaterMark:64*1024}),createDeflate({level:1}),
       async function* (source:AsyncIterable<Uint8Array>){
         for(const part of pngHeader(w,h,ppm)){check();yield part;}
         for await(const bytes of source){check();yield pngChunk('IDAT',bytes);}
