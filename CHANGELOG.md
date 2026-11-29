@@ -1,11 +1,18 @@
 # Historia zmian
 
+## 0.5.0
+- Powiększono okno drukowania (do 96% obszaru aplikacji i maks. 1500 px szerokości) oraz obszar podglądu. Przewijane ustawienia po lewej, większy podgląd po prawej; układ jednokolumnowy przy wąskim oknie.
+- Uporządkowano nagłówek, informacje o arkuszu i nawigację. Przeniesiono style okna do `styles.css`.
+- Dynamiczna rozdzielczość podglądu dopasowana do miejsca i gęstości ekranu, z limitem 2048 px na bok. Ponowne renderowanie przy istotnej zmianie rozmiaru, bez resetowania numeru arkusza; odłączenie obserwatora po zamknięciu.
+- Silnik rastrowy 0.4.3, formaty, uprawnienia i 600 DPI pozostają bez zmian; nie dodano nowych opcji drukowania.
+- 49/49 testów zaliczonych (43 poprzednie i 6 nowych), kompilacja strict i kontrola składni poprawne. Układ zweryfikowano w symulowanym oknie Chromium dla pięciu rozmiarów ekranu. Użytkownik potwierdził działanie nowego interfejsu w rzeczywistym Obsidianie na Windowsie i zaakceptował większy podgląd. Etap 0.5.0 zakończony.
+
 ## 0.4.3
 - Jeden odczyt Canvas na pas zamiast odczytów co 128 wierszy; zwolnienie canvas przed kodowaniem PNG.
 - Blokowe kopiowanie kolorowych wierszy RGBA i jednokanałowa skala szarości z dotychczasową formułą luminancji. Bezstratny PNG, filtr None, porcje do 256 wierszy; limit pasa 32 MiB i 600 DPI pozostają bez zmian.
 - Rozdzielono diagnostykę na pixelReadbackMs, rowEncodingMs i readbackCalls, zachowując pixelConversionMs jako sumę obu czasów.
 - Zachowano podgląd, układy, hasła, postęp, anulowanie i pojedyncze zadanie drukowania.
-- 43/43 testy zaliczone, kompilacja TypeScript strict i kontrola składni poprawne. Wymagany benchmark na Windowsie. Odczyt pełnego pasa może przejściowo zwiększyć zużycie RAM; kolorowe PNG mogą być większe.
+- 43/43 testy zaliczone, kompilacja TypeScript strict i kontrola składni poprawne. Benchmark użytkownika na Windowsie (65 stron, 600 DPI, do okna zapisu): 540 MB podczas renderowania, 1033 MB w szczycie, 40 s. Fizyczny wydruk nie został oddzielnie zweryfikowany. Odczyt pełnego pasa może przejściowo zwiększyć zużycie RAM; kolorowe PNG mogą być większe.
 
 ## 0.4.2
 - Dynamiczna wysokość pasów do 2048 px, z limitem 32 MiB RGBA na pas. Usunięto dodatkowe kafelkowanie w ścieżce strumieniowej; jedna rasteryzacja na pozycję PDF w każdym pasie.

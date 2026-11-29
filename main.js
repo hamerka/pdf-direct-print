@@ -333,7 +333,7 @@ class PDFDirectPrint extends platform_1.Plugin {
             await (0, printers_1.verifyPrinter)(win.webContents, settings.deviceName);
             check();
             const handoffMs = Date.now() - finalStart;
-            console.info('PDF Direct Print 0.4.3 — przygotowanie (ms)', { sheets: plan.sheets.length, dpi: opts.dpi, layoutMs, rasterMs, pdfRenderMs: metrics.renderMs, pixelConversionMs: metrics.pixelsMs, pixelReadbackMs: metrics.readbackMs, rowEncodingMs: metrics.rowEncodingMs, readbackCalls: metrics.readbackCalls, handoffMs, totalMs: Date.now() - started });
+            console.info('PDF Direct Print 0.5.0 — przygotowanie (ms)', { sheets: plan.sheets.length, dpi: opts.dpi, layoutMs, rasterMs, pdfRenderMs: metrics.renderMs, pixelConversionMs: metrics.pixelsMs, pixelReadbackMs: metrics.readbackMs, rowEncodingMs: metrics.rowEncodingMs, readbackCalls: metrics.readbackCalls, handoffMs, totalMs: Date.now() - started });
             job.submitted = true;
             job.progress.finish();
             job.progress = null;
@@ -349,7 +349,7 @@ class PDFDirectPrint extends platform_1.Plugin {
                 reject(e);
             } });
             check();
-            console.info('PDF Direct Print 0.4.3 — odpowiedź systemu (ms)', { durationMs: Date.now() - printStart, success: result.success });
+            console.info('PDF Direct Print 0.5.0 — odpowiedź systemu (ms)', { durationMs: Date.now() - printStart, success: result.success });
             if (result.success) {
                 if (settings.deviceName) {
                     this.defaults.deviceName = settings.deviceName;
@@ -427,6 +427,7 @@ const printers_1 = require("./printers");
 const pdf_1 = require("./pdf");
 const layout_1 = require("./layout");
 const render_1 = require("./render");
+const preview_1 = require("./preview");
 class PrintOptions extends platform_1.Modal {
     constructor(app, file, defaults, currentPage, visiblePart, submit, done, view) {
         super(app);
@@ -446,33 +447,14 @@ class PrintOptions extends platform_1.Modal {
         this.plan = null;
         this.pending = false;
         this.mtime = file.stat?.mtime;
+        this.previewObserver = null;
+        this.previewSize = null;
     }
     onOpen() {
         const el = this.contentEl;
         el.classList.add('pdf-direct-print-modal');
         this.titleEl.setText('Drukuj PDF');
-        // Styles live in this file so the old styles.css can remain unchanged.
-        this.modalEl.classList.add('pdf-direct-print-v3');
-        this.modalEl.style.width = 'min(1060px, 94vw)';
-        this.modalEl.style.maxWidth = '94vw';
-        el.createEl('style', { text: `
-.pdf-direct-print-v3 .pdp-layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px;align-items:start}
-.pdf-direct-print-v3 .pdp-controls{min-width:0;max-height:66vh;overflow:auto;padding-right:7px}
-.pdf-direct-print-v3 .pdp-panel{border:1px solid var(--background-modifier-border);border-radius:8px;padding:10px;margin:0 0 10px}
-.pdf-direct-print-v3 .pdp-panel h4{margin:0 0 5px;font-size:var(--font-ui-medium)}
-.pdf-direct-print-v3 .setting-item{padding:7px 0;border-top:0;gap:8px}
-.pdf-direct-print-v3 .setting-item-name{font-size:var(--font-ui-small)}
-.pdf-direct-print-v3 .setting-item-description{font-size:var(--font-ui-smaller)}
-.pdf-direct-print-v3 .setting-item-control{flex-wrap:wrap;min-width:0}
-.pdf-direct-print-v3 .pdp-preview{min-width:0;display:flex;flex-direction:column;align-items:center;gap:10px;position:sticky;top:0}
-.pdf-direct-print-v3 .pdp-stage{height:min(46vh,420px);width:100%;background:var(--background-secondary);border:1px solid var(--background-modifier-border);border-radius:6px;display:flex;align-items:center;justify-content:center;padding:12px;overflow:hidden}
-.pdf-direct-print-v3 .pdp-stage canvas{max-width:100%;max-height:100%;object-fit:contain;background:#fff;box-shadow:0 2px 10px #0005}
-.pdf-direct-print-v3 .pdp-nav{display:flex;align-items:center;gap:8px;width:100%}.pdf-direct-print-v3 .pdp-nav input[type=range]{flex:1;min-width:0}
-.pdf-direct-print-v3 .pdp-label{text-align:center;color:var(--text-muted);font-size:var(--font-ui-small);overflow-wrap:anywhere}
-.pdf-direct-print-v3 .pdp-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0}.pdf-direct-print-v3 .pdp-tabs button{flex:1;font-size:var(--font-ui-small)}
-.pdf-direct-print-v3 .pdp-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
-@media(max-width:780px){.pdf-direct-print-v3 .pdp-layout{grid-template-columns:1fr}.pdf-direct-print-v3 .pdp-controls{max-height:40vh}.pdf-direct-print-v3 .pdp-stage{height:30vh}}
-` });
+        this.modalEl.classList.add('pdf-direct-print-v5');
         el.createDiv({ cls: 'pdf-direct-print-info', text: this.file.name });
         const layout = el.createDiv({ cls: 'pdp-layout' }), controls = layout.createDiv({ cls: 'pdp-controls' }), preview = layout.createDiv({ cls: 'pdp-preview' });
         const section = (name) => { const s = controls.createDiv({ cls: 'pdp-panel' }); s.createEl('h4', { text: name }); return s; };
@@ -532,8 +514,9 @@ class PrintOptions extends platform_1.Modal {
         this.duplexToggle = toggle(paper, 'Drukowanie na obu stronach', 'duplex', 'Wymaga obsługi przez drukarkę i sterownik. Przy ręcznym dupleksie użyj okna systemowego i właściwości drukarki.');
         this.edgeDropdown = dropdown(paper, 'Odwracanie arkusza', 'edge', [['longEdge', 'Długa krawędź'], ['shortEdge', 'Krótka krawędź']]);
         this.dpiDropdown = dropdown(paper, 'Jakość wydruku', 'dpi', settings_1.SUPPORTED_DPI.map(dpi => [dpi, `${dpi} DPI`]), '600 DPI: większe zużycie pamięci i dłuższe przygotowanie wydruku.');
-        preview.createEl('h4', { text: 'Podgląd wydruku' }).style.margin = '0';
-        this.summary = preview.createDiv({ cls: 'pdp-label', text: 'Odczytywanie dokumentu…' });
+        const heading = preview.createDiv({ cls: 'pdp-preview-heading' });
+        heading.createEl('h4', { text: 'Podgląd wydruku' });
+        this.summary = heading.createDiv({ cls: 'pdp-label', text: 'Odczytywanie dokumentu…' });
         this.stage = preview.createDiv({ cls: 'pdp-stage' });
         this.stage.createDiv({ text: 'Ładowanie PDF…', cls: 'pdp-label' });
         const nav = preview.createDiv({ cls: 'pdp-nav' });
@@ -545,9 +528,10 @@ class PrintOptions extends platform_1.Modal {
         this.next = nav.createEl('button', { text: '›' });
         this.next.setAttribute('aria-label', 'Następna strona wydruku');
         this.next.onclick = () => this.move(this.index + 1);
-        this.counter = preview.createDiv({ cls: 'pdp-label' });
-        this.detail = preview.createDiv({ cls: 'pdp-label' });
-        preview.createDiv({ cls: 'pdp-label', text: 'Podgląd układu; sterownik może zmienić marginesy lub skalę.' });
+        this.counter = nav.createDiv({ cls: 'pdp-label pdp-counter' });
+        const meta = preview.createDiv({ cls: 'pdp-preview-meta' });
+        this.detail = meta.createDiv({ cls: 'pdp-label' });
+        meta.createDiv({ cls: 'pdp-label', text: 'Sterownik może zmienić marginesy lub skalę.' });
         this.error = el.createDiv({ cls: 'pdf-direct-print-error' });
         this.error.setAttribute('role', 'alert');
         const actions = el.createDiv({ cls: 'pdp-footer' });
@@ -575,6 +559,10 @@ class PrintOptions extends platform_1.Modal {
             this.close();
             this.submit(opts, loaded);
         };
+        if (typeof ResizeObserver !== 'undefined') {
+            this.previewObserver = new ResizeObserver(() => this.refreshPreviewSize());
+            this.previewObserver.observe(this.stage);
+        }
         this.syncControls();
         this.updatePrintMode();
         void this.refreshPrinters();
@@ -678,7 +666,7 @@ class PrintOptions extends platform_1.Modal {
         };
         input.focus();
     }
-    clearStage() { if (!this.stage)
+    clearStage() { this.previewSize = null; if (!this.stage)
         return; for (const canvas of this.stage.querySelectorAll('canvas')) {
         canvas.width = 0;
         canvas.height = 0;
@@ -730,6 +718,21 @@ class PrintOptions extends platform_1.Modal {
     move(i) { if (!this.plan)
         return; const next = Math.max(0, Math.min(this.plan.sheets.length - 1, i)); if (next === this.index)
         return; this.index = next; this.schedule(false); }
+    previewScale(plan) {
+        const view = this.stage.ownerDocument.defaultView;
+        const style = view?.getComputedStyle(this.stage);
+        const px = (value) => parseFloat(value || '0') || 0;
+        const w = this.stage.clientWidth - px(style?.paddingLeft) - px(style?.paddingRight);
+        const h = this.stage.clientHeight - px(style?.paddingTop) - px(style?.paddingBottom);
+        return (0, preview_1.previewPixelsPerMM)(plan.width, plan.height, w, h, view?.devicePixelRatio);
+    }
+    refreshPreviewSize() {
+        if (this.closed || this.busy || this.pending || !this.plan || !this.previewSize || !this.stage.clientWidth || !this.stage.clientHeight)
+            return;
+        const size = (0, render_1.rasterDimensions)(this.plan.width, this.plan.height, this.previewScale(this.plan));
+        if ((0, preview_1.previewNeedsResize)(this.previewSize, size))
+            this.schedule(false);
+    }
     async drain() {
         if (this.busy || this.closed || !this.pdf)
             return;
@@ -748,9 +751,10 @@ class PrintOptions extends platform_1.Modal {
                     const plan = await (0, layout_1.makePlan)(this.pdf, opts, this.cache, check);
                     check();
                     this.index = Math.min(this.index, plan.sheets.length - 1);
-                    canvas = await (0, render_1.renderSheet)(this.pdf, plan, this.index, opts, Math.min(480 / plan.width, 650 / plan.height), this, check);
+                    canvas = await (0, render_1.renderSheet)(this.pdf, plan, this.index, opts, this.previewScale(plan), this, check);
                     check();
                     this.clearStage();
+                    this.previewSize = { w: canvas.width, h: canvas.height };
                     this.stage.appendChild(canvas);
                     canvas = null;
                     this.plan = plan;
@@ -788,11 +792,13 @@ class PrintOptions extends platform_1.Modal {
         }
         finally {
             this.busy = false;
-            if (!this.closed)
+            if (!this.closed) {
                 this.updatePrintMode();
+                this.refreshPreviewSize();
+            }
         }
     }
-    onClose() { this.closed = true; this.refreshId++; this.generation++; clearTimeout(this.timer); try {
+    onClose() { this.closed = true; this.previewObserver?.disconnect(); this.previewObserver = null; this.refreshId++; this.generation++; clearTimeout(this.timer); try {
         this.render?.cancel();
     }
     catch (_) { } this.clearPassword(); void (0, pdf_1.releasePDF)(this); this.pdf = null; this.clearStage(); this.contentEl.empty(); this.done(); }
@@ -1249,6 +1255,31 @@ async function writeSheetPNG(file, pdf, plan, index, opts, owner, check, report,
         // In particular, do not clean up the PDF while a generator is still rendering.
         await rows.return(undefined);
     }
+}
+
+},
+"./preview": function(module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PREVIEW_MAX_SIDE = void 0;
+exports.previewPixelsPerMM = previewPixelsPerMM;
+exports.previewNeedsResize = previewNeedsResize;
+// Keep the interactive preview independent of the print DPI. Limit both sides
+// to 2048 pixels (at most 16 MiB of RGBA for its main canvas).
+exports.PREVIEW_MAX_SIDE = 2048;
+function previewPixelsPerMM(width, height, availableWidth, availableHeight, dpr = 1) {
+    if (![width, height].every(n => Number.isFinite(n) && n > 0))
+        throw Error('Nieprawidłowy rozmiar podglądu.');
+    const usable = (n, fallback) => Number.isFinite(n) && n > 0 ? n : fallback;
+    const ratio = Math.min(2, Math.max(1, usable(dpr, 1)));
+    const fit = Math.min(usable(availableWidth, 480) / width, usable(availableHeight, 650) / height);
+    return Math.min(fit * ratio, exports.PREVIEW_MAX_SIDE / width, exports.PREVIEW_MAX_SIDE / height);
+}
+function previewNeedsResize(previous, next) {
+    if (!previous)
+        return false;
+    // Ignore small layout changes from rounded pixels and status text.
+    return Math.abs(previous.w - next.w) >= 16 || Math.abs(previous.h - next.h) >= 16;
 }
 
 },

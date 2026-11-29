@@ -12,3 +12,80 @@
 .pdp-job-progress progress { width:100%; height:18px; accent-color:var(--interactive-accent); }
 .pdp-progress-label { color:var(--text-muted); text-align:right; font-variant-numeric:tabular-nums; }
 .pdp-progress-footer { display:flex; justify-content:flex-end; }
+
+/* Print options only; the separate preparation dialog keeps its original size. */
+.modal.pdf-direct-print-v5 {
+  width: min(1500px, 96vw);
+  max-width: 96vw;
+  height: 96vh;
+  max-height: 96vh;
+  padding: clamp(12px, 1.5vw, 20px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.pdf-direct-print-v5 .modal-title { flex: 0 0 auto; margin-bottom: 8px; }
+.pdf-direct-print-v5 .pdf-direct-print-modal {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.pdf-direct-print-v5 .pdf-direct-print-info { flex: 0 0 auto; margin-bottom: 6px; }
+.pdf-direct-print-v5 .pdp-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(340px, 0.85fr) minmax(0, 1.35fr);
+  gap: 20px;
+}
+.pdf-direct-print-v5 .pdp-controls { min-width: 0; min-height: 0; overflow: auto; padding-right: 8px; }
+.pdf-direct-print-v5 .pdp-panel { border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 10px; margin: 0 0 10px; }
+.pdf-direct-print-v5 .pdp-panel h4 { margin: 0 0 5px; font-size: var(--font-ui-medium); }
+.pdf-direct-print-v5 .setting-item { padding: 7px 0; border-top: 0; gap: 8px; }
+.pdf-direct-print-v5 .setting-item-name { font-size: var(--font-ui-small); }
+.pdf-direct-print-v5 .setting-item-description { font-size: var(--font-ui-smaller); }
+.pdf-direct-print-v5 .setting-item-info { min-width: 0; }
+.pdf-direct-print-v5 .setting-item-control { flex-wrap: wrap; min-width: 0; }
+.pdf-direct-print-v5 .setting-item-control select { max-width: 100%; }
+.pdf-direct-print-v5 .pdp-preview { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.pdf-direct-print-v5 .pdp-preview-heading, .pdf-direct-print-v5 .pdp-preview-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; width: 100%; }
+.pdf-direct-print-v5 .pdp-preview-heading h4 { margin: 0; }
+.pdf-direct-print-v5 .pdp-counter { max-width: 48%; }
+.pdf-direct-print-v5 .pdp-preview > :not(.pdp-stage) { flex: 0 0 auto; max-width: 100%; }
+.pdf-direct-print-v5 .pdp-stage {
+  flex: 1 1 0;
+  min-height: 120px;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  overflow: hidden;
+}
+.pdf-direct-print-v5 .pdp-stage canvas { display: block; flex: 0 1 auto; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; box-shadow: 0 2px 10px #0005; }
+.pdf-direct-print-v5 .pdp-nav { display: flex; align-items: center; gap: 8px; width: 100%; }
+.pdf-direct-print-v5 .pdp-nav input[type=range] { flex: 1; min-width: 0; }
+.pdf-direct-print-v5 .pdp-label { text-align: center; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
+.pdf-direct-print-v5 .pdp-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 8px 0; }
+.pdf-direct-print-v5 .pdp-tabs button { flex: 1; font-size: var(--font-ui-small); }
+.pdf-direct-print-v5 .pdp-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; flex: 0 0 auto; }
+.pdf-direct-print-v5 .pdf-direct-print-error { flex: 0 0 auto; overflow-wrap: anywhere; }
+.pdf-direct-print-v5 .pdf-direct-print-error:empty { display: none; }
+
+/* When space is scarce the whole dialog remains scrollable, including actions. */
+@media (max-width: 850px), (max-height: 620px) {
+  .pdf-direct-print-v5 .pdp-layout { flex: 0 0 auto; }
+  .pdf-direct-print-v5 .pdp-controls { max-height: 60vh; }
+  .pdf-direct-print-v5 .pdp-stage { flex: 0 0 auto; height: max(220px, 58vh); }
+}
+@media (max-width: 850px) {
+  .pdf-direct-print-v5 .pdp-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .pdf-direct-print-v5 .pdp-preview { grid-row: 1; }
+  .pdf-direct-print-v5 .pdp-controls { max-height: none; overflow: visible; padding-right: 0; }
+}
