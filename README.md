@@ -1,79 +1,76 @@
-# PDF Direct Print
+# PDF Direct Print for Obsidian
 
-[Polska dokumentacja](README.pl.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/hamerka/pdf-direct-print/releases)
+[Polska wersja](README.pl.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/hamerka/pdf-direct-print/releases)
 
-Print PDFs directly from the Obsidian desktop PDF viewer, without opening an external PDF application.
+Print PDF documents directly from the Obsidian desktop PDF viewer without opening an external PDF application. PDF Direct Print combines vector printing with a raster fallback and a large print preview.
 
-**Version 0.6.2 | Windows x64 standalone package | MIT license**
+**Version 0.6.2 · Windows x64 · MIT license**
 
-This is the first release prepared for public distribution. The current plugin interface is in Polish. The hybrid engine was tested in Obsidian 1.15.1 on Windows 11 in versions 0.6.0–0.6.1. Version 0.6.2 was built successfully on Windows 11; both portable-runtime checks returned `PDFium EMF: OK`. The maintainer confirmed installation in Obsidian, vector printing, forced raster printing, offline operation, and that the printing worker used the bundled `native/node.exe`. These are functional smoke tests, not a comprehensive compatibility audit.
+**[Download the latest standalone release](https://github.com/hamerka/pdf-direct-print/releases/latest)**
+
+## System requirements
+
+- Windows x64. Tested on Windows 11; Windows 10 compatibility has not been separately verified.
+- Obsidian 1.5.0 or later (declared minimum in the manifest; tested with Obsidian 1.15.1).
+- The current plugin interface is in Polish.
+
+The standalone package includes Node.js, PDFium and Koffi. No additional software installation, npm, PowerShell commands or internet connection are required after downloading the package (network printers still need a reachable network).
 
 ## Installation
 
-1. Download `PDF-Direct-Print-0.6.2-Standalone-win-x64.zip` from [GitHub Releases](https://github.com/hamerka/pdf-direct-print/releases). Do not use GitHub's automatically generated source-code ZIP as the standalone installer.
-2. Close Obsidian. Extract the ZIP contents into `<vault>/.obsidian/plugins/pdf-direct-print/`, so `main.js`, `manifest.json`, `styles.css`, `nativeworker.js` and `native/` are directly inside that folder.
-3. When upgrading from 0.6.1, remove the previous `native/` directory before extracting the new package. Keep your existing `data.json`.
-4. Open Obsidian and enable PDF Direct Print in Community plugins. Open a PDF and select the print icon.
+1. Open [GitHub Releases](https://github.com/hamerka/pdf-direct-print/releases/latest) and download `PDF-Direct-Print-0.6.2-Standalone-win-x64.zip` from Assets. Do not download the automatically generated `Source code` archives for a standalone installation.
+2. Close Obsidian. Create the `pdf-direct-print` folder inside `.obsidian/plugins/` in your vault if it does not exist.
+3. Extract the ZIP into `.obsidian/plugins/pdf-direct-print/` so that `main.js`, `manifest.json`, `styles.css`, `nativeworker.js` and the `native/` folder are directly inside it. Avoid an extra nested folder.
+4. Restart Obsidian, enable Community plugins if necessary, and enable **PDF Direct Print**.
+5. Open a PDF and click the print icon in the PDF viewer.
 
-The complete Windows x64 package contains portable Node.js, PDFium and Koffi. No system Node.js installation, npm, PowerShell setup or internet connection is required by the end user once the complete ZIP has been downloaded. This is a manual installation; the plugin is not currently distributed through the official Obsidian community catalog. The source-only package does not contain native binaries.
+**Updating from 0.6.1:** close Obsidian, remove the old `native/` directory before extracting the new package and keep your existing `data.json` to preserve preferences.
+
+The plugin is currently installed manually and is not listed in the official Obsidian community catalog.
 
 ## Features
 
-- Direct printing to a selected Windows printer or printing through the system dialog; printer refresh and remembered last successfully submitted direct printer.
-- Hybrid printing by default: PDFium/GDI where supported, PDF.js/Electron raster printing otherwise. A plugin setting allows forcing raster output.
-- Page selection, ranges, odd/even filtering, reverse order and the currently visible page area.
-- Fit, actual size, shrink and custom scaling; poster tiling, multiple pages per sheet (2, 4, 6, 9, 16) and booklet layouts.
-- A4, A3 and Letter, margins, orientation, copies, color/grayscale and driver-supported duplex printing.
-- Large responsive print preview and cancellable raster preparation; 150, 200, 300 or 600 DPI raster resolution (300 DPI default for new installations).
-- Password-protected PDFs via PDF.js, with printing permissions respected; no stored passwords.
+- Direct printing to a selected system printer or through the system print dialog; printer refresh and remembered last successfully submitted direct printer.
+- Hybrid vector and raster printing with a force-raster option.
+- All pages, current page, custom page ranges, odd/even filtering, reverse order and current visible area.
+- Fit, actual size, shrink and custom scaling; poster, multiple pages per sheet (2, 4, 6, 9, 16) and booklet layouts.
+- A4, A3 and Letter paper, orientation, margins, copies, color/grayscale and driver-supported duplex.
+- Large responsive preview, cancellable raster preparation and 150, 200, 300 or 600 DPI raster resolution (300 DPI by default for new installations).
+- Password-protected PDF printing with document permissions respected.
 
-## Hybrid printing and limitations
+## Hybrid printing
 
-PDFium runs in a separate portable Node.js process with Koffi, using Windows GDI/EMF and `FPDF_RenderPage`. It avoids intermediate PNG images in the vector path. A single-page Microsoft Print to PDF output was verified to contain vector outlines rather than raster images; this does not guarantee that every document or driver preserves all vector elements or selectable text.
+PDFium is preferred for supported configurations. If the required native libraries are unavailable, a configuration is unsupported, or a preparation failure is detected before job authorization, the plugin automatically uses the PDF.js/Electron raster engine.
 
-The PDFium route currently requires a selected printer, Size layout and an unencrypted document without forms. Poster, booklet, multiple pages per sheet, current visible area, protected PDFs, forms, duplex with multiple copies and the system print dialog use raster printing. Color and duplex depend on the driver; hardware printable areas may clip content. Windows x64 is the only standalone target prepared so far.
+To bypass driver or vector-output issues, open the PDF Direct Print plugin settings and enable **Wymuś druk rastrowy** (Force raster printing). Set the default raster resolution there or adjust it for an individual print in the print dialog.
 
-Automatic fallback is allowed only for unsupported configurations or detected preparation failures **before** the worker receives the GO signal authorizing job submission. No automatic reprint occurs after GO, to avoid duplicate jobs. `FPDF_RenderPage` returns no success status, so visually incorrect output may require manually enabling the force-raster setting. Print submission is not proof of physical completion.
+Poster, booklet, multiple pages per sheet, current visible area, protected PDFs, forms, duplex with multiple copies and the system print dialog currently use raster printing. Automatic fallback does not retry a job once submission has been authorized, and cannot detect every visual printing error.
 
-Documents are processed locally. Temporary PDF copies and raster images are normally removed after the job; an abnormal termination can leave temporary files. The original document is not modified. Local preferences in `data.json` are excluded from the repository.
+## Password-protected PDFs
 
-## Performance observations
+Open and unlock the PDF in Obsidian, then print it. The plugin attempts to reuse the unlocked viewer session; if that session is unavailable it can request the password again. Passwords are not saved. Printing is blocked if prohibited by the document, and low-quality-only permissions limit raster resolution to 150 DPI.
 
-A 65-page PDF was tested using Microsoft Print to PDF on Windows 11. The figures below are observations from earlier versions, not a standardized end-to-end benchmark of 0.6.2.
+## Performance and privacy
 
-| Measurement | Raster 0.4.3 (600 DPI) | PDFium 0.6.0 |
-| --- | ---: | ---: |
-| Time until save dialog | ~40 s | ~1 s |
-| Peak Obsidian memory | 1033 MB | ~525 MiB |
-| Peak Node.js worker memory | Not applicable | ~80 MB (manual observation) |
-| Worker lifetime | Not measured | ~50 s |
-| Peak monitored Windows printing processes | Not measured | 876.1 MiB |
+In earlier tests with a 65-page PDF and Microsoft Print to PDF, the save dialog appeared after about 1 second with PDFium 0.6.0, compared with about 40 seconds using raster 0.4.3 at 600 DPI. This is **not** a comparison of total print time or total system memory. See [benchmarks](docs/BENCHMARKS.md) for the measurements and their limitations.
 
-Obsidian's memory remained approximately 522–525 MiB in the vector run. The Node.js and Windows measurements came from separate runs. The measurement scopes and units differ; these numbers do not establish a total-memory reduction or a 40-fold improvement in total print time. The 0.6.1 hybrid switch and fallback with missing native libraries were confirmed in Obsidian. Actual GDI failures and physical printers have not been separately verified.
+PDFs are processed locally. The original PDF is not modified. Temporary PDF copies or raster images are normally deleted after printing; an abnormal termination can leave temporary data. Windows may also retain print-spool data.
 
-## Development and building a release
+## Known limitations
 
-The implementation is written in TypeScript. Node.js 18+ and npm are required for development, not for users of the standalone ZIP.
+- Windows x64 is the only standalone target currently prepared.
+- Vector fidelity, printable areas, color and duplex depend on the driver and document. Selectable text is not guaranteed in a virtual PDF output.
+- Actual GDI failures, physical printers and all combinations of print settings have not been separately verified. A submitted job is not confirmation of physical completion.
+- Version 0.6.2 passed basic standalone tests in Obsidian, including vector printing, forced raster printing, offline use and use of bundled Node.js. These are not a comprehensive compatibility audit.
 
-```sh
-npm install
-npm run build
-npm run check
-npm test
-```
+## Documentation for developers
 
-The build generates `main.js` and `nativeworker.js` from `src/`. Automated tests use simulated host APIs; they do not replace Windows printing tests.
+- [Development, building and tests](docs/DEVELOPMENT.md)
+- [Architecture and implementation](docs/ARCHITECTURE.md)
+- [Performance benchmarks](docs/BENCHMARKS.md)
 
-To build the complete Windows x64 installer, run the following from the project directory on Windows with npm and internet access:
+## License and support
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build-standalone.ps1
-```
+The project's own code is licensed under [MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the bundled libraries.
 
-The script downloads pinned runtime versions, verifies Node.js and PDFium archive hashes, installs Koffi with install scripts disabled, preserves license notices, and tests loading PDFium before and after moving the extracted ZIP to a different path. It produces `dist/PDF-Direct-Print-0.6.2-Standalone-win-x64.zip` on success. Perform a real print test before uploading this ZIP to Releases. Do not commit `native/`, `dist/`, `node_modules/` or `data.json`.
-
-## License
-
-The project's own code is licensed under [MIT](LICENSE). The standalone runtime includes third-party components under their respective licenses; see [Third-party notices](THIRD_PARTY_NOTICES.md). Obsidian, Electron and the PDF.js session supplied by the host are not redistributed in this ZIP.
-
-Report issues via [GitHub Issues](https://github.com/hamerka/pdf-direct-print/issues). Include your Windows and Obsidian versions, plugin version, printer model and a description of the problem. Do not attach confidential PDF files or passwords.
+Report problems via [GitHub Issues](https://github.com/hamerka/pdf-direct-print/issues). Include the plugin, Windows and Obsidian versions, printer model and steps to reproduce. Remove personal paths and printer names where necessary; never attach confidential PDFs or passwords.
